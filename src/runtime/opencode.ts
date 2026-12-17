@@ -9,7 +9,7 @@ import {
   type StationRunResult,
 } from "./types.js";
 
-type Permission = { action: string; resource: string; effect: "allow" | "deny" | "ask" };
+export type Permission = { action: string; resource: string; effect: "allow" | "deny" | "ask" };
 
 const rule = (action: string, effect: "allow" | "deny"): Permission => ({ action, resource: "*", effect });
 
@@ -17,14 +17,14 @@ const rule = (action: string, effect: "allow" | "deny"): Permission => ({ action
 // agent's toolset entirely. So: lay down a catch-all, then override specifics after it.
 
 /** Full autonomy inside the disposable worktree; humans gate at plan approval and PR review. */
-const EXECUTE_PERMISSIONS: Permission[] = [
+export const EXECUTE_PERMISSIONS: Permission[] = [
   rule("*", "allow"),
   rule("question", "deny"), // headless: a form would hang the session
   rule("subagent", "deny"), // v1 determinism: no nested agents
 ];
 
 /** Read-only stations: a strict allowlist of inspection tools; everything else removed. */
-const READ_ONLY_PERMISSIONS: Permission[] = [
+export const READ_ONLY_PERMISSIONS: Permission[] = [
   rule("*", "deny"),
   rule("read", "allow"),
   rule("glob", "allow"),
@@ -34,16 +34,14 @@ const READ_ONLY_PERMISSIONS: Permission[] = [
   rule("webfetch", "allow"),
 ];
 
-/** Behavioral verification: drive the app (bash) and inspect, but never edit source. */
-const BEHAVIOR_PERMISSIONS: Permission[] = [
-  rule("*", "deny"),
-  rule("bash", "allow"),
-  rule("read", "allow"),
-  rule("glob", "allow"),
-  rule("grep", "allow"),
-  rule("list", "allow"),
-  rule("webfetch", "allow"),
-  rule("external_directory", "allow"),
+/** Behavioral verification: drive the app (shell/execute) and inspect, but never edit source. */
+export const BEHAVIOR_PERMISSIONS: Permission[] = [
+  rule("*", "allow"),
+  rule("write", "deny"),
+  rule("edit", "deny"),
+  rule("patch", "deny"),
+  rule("question", "deny"),
+  rule("subagent", "deny"),
 ];
 
 function permissionsFor(opts: StationRunOptions): Permission[] {
