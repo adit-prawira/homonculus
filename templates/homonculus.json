@@ -1,0 +1,13 @@
+{
+  "intake": { "label": "homonculus", "pollIntervalSec": 60 },
+  "commands": {
+    "setup": "npm install",
+    "test": "npm test",
+    "lint": "npm run lint",
+    "typecheck": "npm run typecheck"
+  },
+  "gates": { "plan": "approval" },
+  "verify": { "maxFixCycles": 3, "commandTimeoutMin": 20 },
+  "review": { "maxReviewCycles": 1 },
+  "conventions": ["AGENTS.md", "CLAUDE.md"]
+}

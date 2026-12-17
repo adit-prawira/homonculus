@@ -1,0 +1,156 @@
+# homonculus
+
+A project-agnostic **software factory**. Give it a GitHub issue; it drives the work
+through a pipeline of AI agent stations and hands you a reviewed pull request.
+
+```
+GitHub issue ──▶ SPEC ─▶ PLAN ─▶ [human approval] ─▶ EXECUTE ─▶ VERIFY ⇄ FIX ─▶ REVIEW ─▶ PR ─▶ [human merge]
+```
+
+The factory orchestrates [OpenCode](https://opencode.ai) agents as workers. It never
+assumes your stack: each target repo declares its own build/test/lint commands, and the
+agents read the repo's own conventions. **Verification is deterministic** — the factory
+runs your commands itself, so "tests pass" is a fact, not an agent's claim. Humans stay
+in control at two gates: approving the plan, and merging the PR.
+
+## How it works
+
+Each work item is a state machine. Every station is an isolated OpenCode session running
+in a disposable git worktree, with a tailored system prompt and permission profile:
+
+| Station | Job | Permissions |
+| --- | --- | --- |
+| **SPEC** | Read the issue + codebase, produce a normalized spec. Blocks with questions if ambiguous. | read-only |
+| **PLAN** | Turn the spec into an executable implementation plan. Posted to the issue for approval. | read-only |
+| **EXECUTE** | Implement the plan in the worktree. | edit + bash |
+| **VERIFY** | The factory runs your `typecheck`/`lint`/`build`/`test` commands and records evidence. On failure, loops back to EXECUTE (bounded). | factory-run |
+| **REVIEW** | A fresh session reviews the diff against spec + plan. Blocking findings loop back to EXECUTE. | read-only |
+| **PR** | Commit, push, open a PR with spec/plan/verification/review evidence, link the issue. | forge API |
+
+Every item has a full audit trail (events, sessions, cost, command logs) and is
+**resumable** — re-run `homonculus do <issue>` after a crash, a rejection, or a
+`needs_human` escalation and it picks up where it left off.
+
+## Requirements
+
+- **Node.js ≥ 22**
+- **OpenCode V2** (`opencode` on your PATH, signed in to a model provider). The factory
+  uses the shared OpenCode background service via `@opencode/client`.
+- **GitHub access**: `gh auth login`, or set `HOMONCULUS_GITHUB_TOKEN` / `GITHUB_TOKEN`.
+
+## Install & build
+
+```sh
+npm install
+npm run build
+# optional: put the CLI on your PATH
+npm link
+```
+
+## Quickstart
+
+In any target repo (any language):
+
+```sh
+homonculus init            # scaffolds homonculus.json, detects test/lint/build commands
+# review homonculus.json — especially commands.* and gates.plan
+
+homonculus do 123          # drive issue #123 through the factory
+```
+
+With the default `gates.plan: "approval"`, the factory posts the plan to the issue and
+waits. Approve it either way:
+
+```sh
+homonculus approve 123     # locally; a waiting `do` continues automatically
+# …or comment `/homonculus approve` on the issue (or `/homonculus reject <reason>`)
+```
+
+When verification and review pass, the factory opens a PR and comments the link on the
+issue. You review and merge.
+
+```sh
+homonculus status          # all items and their states
+homonculus logs 123        # audit trail + agent cost for an item
+```
+
+Useful flags: `homonculus do 123 --auto-approve` (skip the plan gate), `--no-wait` (exit
+at the gate instead of polling), `--cwd <dir>` (target a different repo), `-v` (verbose).
+
+## Configuration (`homonculus.json`)
+
+```jsonc
+{
+  "repo": "owner/name",            // optional; defaults to git remote origin
+  "baseBranch": "main",            // optional; defaults to the GitHub default branch
+  "intake": { "label": "homonculus", "pollIntervalSec": 60 },
+  "commands": {                    // language-agnostic; the factory runs these itself
+    "setup": "npm install",        // run once in the worktree
+    "test": "npm test",
+    "lint": "npm run lint",
+    "typecheck": "npm run typecheck",
+    "build": "npm run build"
+  },
+  "gates": { "plan": "approval" }, // "approval" | "auto"
+  "verify": { "maxFixCycles": 3, "commandTimeoutMin": 20 },
+  "review": { "maxReviewCycles": 1 },
+  "model": "provider/model",       // optional default for all stations
+  "stations": {                    // optional per-station model overrides
+    "execute": { "model": "provider/model#variant" }
+  },
+  "runtime": { "stationTimeoutMin": 30 },
+  "conventions": ["AGENTS.md", "CLAUDE.md"]
+}
+```
+
+Only `commands` really needs your attention — point them at your project's real checks.
+Everything else has sensible defaults. An empty `{}` is valid.
+
+## Where state lives
+
+Nothing is written into your target repo except `homonculus.json` (commit it). All
+factory state is central, under `~/.homonculus` (override with `HOMONCULUS_HOME`):
+
+```
+~/.homonculus/
+  state.db                          # items, events, sessions (SQLite)
+  items/<owner>-<repo>/<issue>/     # spec.md, plan.md, verify logs, review, diffs
+  worktrees/<owner>-<repo>/issue-N/ # disposable git worktrees, one per item
+```
+
+## Architecture
+
+```
+src/
+  cli/         command wiring (init, do, approve, reject, status, logs)
+  config/      zod schema, loader, central paths
+  state/       SQLite store: items, events, sessions
+  pipeline/    pure state machine + the runner (gates, fix loops, resume, escalation)
+  stations/    spec, plan, execute, verify, review, pr + prompts + structured output
+  runtime/     AgentRuntime seam + OpenCode V2 implementation
+  workspace/   git helpers + worktree/commit/push
+  forge/       GitHub client (issues, comments, PRs) + approval parsing
+```
+
+The `AgentRuntime` interface is the seam between the factory and whatever executes agent
+work. OpenCode V2 is the only implementation today; other runtimes can be added without
+touching the pipeline.
+
+## Development
+
+```sh
+npm test                       # unit + local end-to-end integration tests
+npx tsx scripts/smoke-runtime.ts   # live OpenCode adapter smoke test
+npm run typecheck
+```
+
+The integration tests (`src/pipeline/runner.test.ts`) run the whole pipeline against a
+real local git repo (bare origin, worktree, commit, push) with a mock runtime and forge —
+covering the happy path, approval gate + resume, comment approval/rejection, and fix-budget
+escalation, without touching the network.
+
+## Roadmap
+
+- **M3** — intake daemon (`homonculus run`): poll labeled issues, drive them with a
+  concurrency limit.
+- Webhook intake, richer review policies, multi-item orchestration, additional runtimes.

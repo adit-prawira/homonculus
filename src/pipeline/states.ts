@@ -1,0 +1,102 @@
+export const ITEM_STATES = [
+  "queued",
+  "spec",
+  "plan",
+  "awaiting_approval",
+  "execute",
+  "verify",
+  "review",
+  "pr",
+  "done",
+  "needs_human",
+  "failed",
+  "cancelled",
+] as const;
+
+export type ItemState = (typeof ITEM_STATES)[number];
+
+export const TERMINAL_STATES: ReadonlySet<ItemState> = new Set(["done", "cancelled"]);
+/** States where the factory stops but a human can act and resume. */
+export const PAUSED_STATES: ReadonlySet<ItemState> = new Set(["awaiting_approval", "needs_human", "failed"]);
+
+export type StationOutcome =
+  | "ok" // station succeeded, move forward
+  | "gate" // plan produced; human approval required
+  | "approved" // human approved the plan
+  | "rejected" // human rejected the plan
+  | "blocked" // spec has open questions only a human can answer
+  | "fix" // verify/review found problems; loop back to execute
+  | "error"; // station crashed
+
+export interface CycleBudget {
+  fixCycles: number;
+  maxFixCycles: number;
+  reviewCycles: number;
+  maxReviewCycles: number;
+}
+
+export interface Transition {
+  state: ItemState;
+  /** True when the runner should stop and hand back to the human/CLI. */
+  stop: boolean;
+  /** True when the fix/review cycle counter should increment. */
+  countCycle?: "fix" | "review";
+  reason?: string;
+}
+
+/**
+ * Pure state machine. `state` is the station that just ran (or awaiting_approval
+ * when an approval decision arrived). Returns the next state and whether to stop.
+ */
+export function transition(state: ItemState, outcome: StationOutcome, budget: CycleBudget): Transition {
+  switch (state) {
+    case "queued":
+      return { state: "spec", stop: false };
+
+    case "spec":
+      if (outcome === "ok") return { state: "plan", stop: false };
+      if (outcome === "blocked")
+        return { state: "needs_human", stop: true, reason: "Spec has open questions for a human." };
+      return { state: "failed", stop: true, reason: "Spec station errored." };
+
+    case "plan":
+      if (outcome === "ok") return { state: "execute", stop: false };
+      if (outcome === "gate") return { state: "awaiting_approval", stop: true, reason: "Plan posted; awaiting approval." };
+      return { state: "failed", stop: true, reason: "Plan station errored." };
+
+    case "awaiting_approval":
+      if (outcome === "approved") return { state: "execute", stop: false };
+      if (outcome === "rejected") return { state: "cancelled", stop: true, reason: "Plan rejected by human." };
+      return { state: "awaiting_approval", stop: true };
+
+    case "execute":
+      if (outcome === "ok") return { state: "verify", stop: false };
+      return { state: "failed", stop: true, reason: "Execute station errored." };
+
+    case "verify":
+      if (outcome === "ok") return { state: "review", stop: false };
+      if (outcome === "fix") {
+        if (budget.fixCycles < budget.maxFixCycles)
+          return { state: "execute", stop: false, countCycle: "fix", reason: "Verification failed; fixing." };
+        return { state: "needs_human", stop: true, reason: "Verification failed; fix budget exhausted." };
+      }
+      return { state: "failed", stop: true, reason: "Verify station errored." };
+
+    case "review":
+      if (outcome === "ok") return { state: "pr", stop: false };
+      if (outcome === "fix") {
+        if (budget.reviewCycles < budget.maxReviewCycles)
+          return { state: "execute", stop: false, countCycle: "review", reason: "Review found blocking issues; fixing." };
+        // Budget exhausted: ship the PR anyway with findings attached; human is the final gate.
+        return { state: "pr", stop: false, reason: "Review budget exhausted; PR will carry findings." };
+      }
+      return { state: "failed", stop: true, reason: "Review station errored." };
+
+    case "pr":
+      if (outcome === "ok") return { state: "done", stop: true, reason: "PR opened." };
+      return { state: "failed", stop: true, reason: "PR station errored." };
+
+    default:
+      return { state, stop: true };
+  }
+}

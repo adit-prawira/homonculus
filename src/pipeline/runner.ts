@@ -1,0 +1,231 @@
+import fs from "node:fs";
+import path from "node:path";
+import type { LoadedConfig } from "../config/load.js";
+import { itemDir, repoSlug } from "../config/paths.js";
+import { findDecision, STATUS_MARKER, type Forge } from "../forge/github.js";
+import { executeStation } from "../stations/execute.js";
+import { planStation } from "../stations/plan.js";
+import { prStation } from "../stations/pr.js";
+import { reviewStation } from "../stations/review.js";
+import { specStation } from "../stations/spec.js";
+import type { StationContext, StationResult } from "../stations/types.js";
+import { verifyStation } from "../stations/verify.js";
+import type { AgentRuntime } from "../runtime/types.js";
+import type { ItemPatch, ItemRow, Store } from "../state/store.js";
+import { exec } from "../util/exec.js";
+import { log } from "../util/log.js";
+import { ensureWorktree } from "../workspace/worktree.js";
+import { PAUSED_STATES, TERMINAL_STATES, transition, type ItemState } from "./states.js";
+
+const STATION_MAP: Partial<Record<ItemState, (ctx: StationContext) => Promise<StationResult>>> = {
+  spec: specStation,
+  plan: planStation,
+  execute: executeStation,
+  verify: verifyStation,
+  review: reviewStation,
+  pr: prStation,
+};
+
+const MAX_ITERATIONS = 100;
+
+export interface RunnerOptions {
+  /** Skip the plan approval gate for this run. */
+  autoApprove?: boolean;
+  /** Keep polling for plan approval at the gate (default true). */
+  wait?: boolean;
+  pollIntervalSec?: number;
+  /** Progress sink for agent tool activity. */
+  onEvent?: (e: import("../runtime/types.js").RuntimeEvent) => void;
+}
+
+export interface RunnerDeps {
+  store: Store;
+  runtime: AgentRuntime;
+  forge: Forge;
+  loaded: LoadedConfig;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function escalate(deps: RunnerDeps, issue: number, state: ItemState, reason: string): Promise<void> {
+  const { store, forge } = deps;
+  const item = store.getItem(deps.loaded.repo, issue);
+  const detail = item?.error ? `\n\nError: ${item.error}` : "";
+  try {
+    await forge.comment(
+      issue,
+      `${STATUS_MARKER}\n**homonculus — needs human attention** (${state})\n\n${reason}${detail}\n\nArtifacts: \`${itemDir(repoSlug(deps.loaded.repo), issue)}\`\nAfter addressing this, re-run \`homonculus do ${issue}\`.`,
+    );
+  } catch (err) {
+    log.warn(`could not post escalation comment: ${(err as Error).message}`);
+  }
+}
+
+/** Drive one work item through the factory until it ships, pauses, or fails. Resumable. */
+export async function runItem(deps: RunnerDeps, issue: number, opts: RunnerOptions = {}): Promise<ItemRow> {
+  const { store, forge, loaded } = deps;
+  const { config, root, repo } = loaded;
+  const slug = repoSlug(repo);
+  const wait = opts.wait ?? true;
+  const pollMs = (opts.pollIntervalSec ?? config.intake.pollIntervalSec) * 1000;
+
+  const issueInfo = await forge.getIssue(issue);
+  if (issueInfo.state !== "open") log.warn(`issue #${issue} is ${issueInfo.state}; proceeding anyway`);
+  let item = store.ensureItem(repo, issue, issueInfo.title);
+  store.addEvent(repo, issue, "run_start", undefined, { state: item.state });
+
+  if (TERMINAL_STATES.has(item.state)) {
+    log.info(`item #${issue} already ${item.state}`);
+    return item;
+  }
+
+  // Resume from a paused failure by retrying the station that was running.
+  if ((item.state === "failed" || item.state === "needs_human") && item.lastStation) {
+    log.info(`resuming #${issue} at ${item.lastStation} (was ${item.state})`);
+    store.patchItem(repo, issue, { state: item.lastStation as ItemState, error: null });
+    item = store.getItem(repo, issue)!;
+  }
+
+  const baseBranch = config.baseBranch ?? (await forge.defaultBranch());
+  const wt = await ensureWorktree(root, slug, issue, baseBranch);
+  store.patchItem(repo, issue, { branch: wt.branch, worktree: wt.path });
+  const artifacts = itemDir(slug, issue);
+
+  if (!item.setupDone && config.commands.setup) {
+    log.step("setup", config.commands.setup);
+    const result = await exec(config.commands.setup, { cwd: wt.path, timeoutMs: 30 * 60_000 });
+    fs.mkdirSync(artifacts, { recursive: true });
+    fs.writeFileSync(
+      path.join(artifacts, "setup.log"),
+      `$ ${config.commands.setup}\nexit ${result.exitCode}\n\n${result.stdout}\n${result.stderr}`,
+    );
+    if (result.exitCode !== 0) {
+      store.patchItem(repo, issue, { state: "failed", error: `setup command failed (exit ${result.exitCode})`, lastStation: "spec" });
+      await escalate(deps, issue, "failed", "The configured setup command failed in the worktree.");
+      return store.getItem(repo, issue)!;
+    }
+    store.patchItem(repo, issue, { setupDone: true });
+  } else if (!item.setupDone) {
+    store.patchItem(repo, issue, { setupDone: true });
+  }
+
+  let announcedWaiting = false;
+
+  for (let i = 0; i < MAX_ITERATIONS; i++) {
+    item = store.getItem(repo, issue)!;
+    const state = item.state;
+
+    if (TERMINAL_STATES.has(state) || (PAUSED_STATES.has(state) && state !== "awaiting_approval")) {
+      break;
+    }
+
+    const budget = {
+      fixCycles: item.fixCycles,
+      maxFixCycles: config.verify.maxFixCycles,
+      reviewCycles: item.reviewCycles,
+      maxReviewCycles: config.review.maxReviewCycles,
+    };
+
+    if (state === "queued") {
+      const t = transition(state, "ok", budget);
+      store.patchItem(repo, issue, { state: t.state });
+      continue;
+    }
+
+    if (state === "awaiting_approval") {
+      let outcome: "approved" | "rejected" | null = null;
+      if (item.planApproved || opts.autoApprove) {
+        outcome = "approved";
+      } else {
+        const comments = await forge.listComments(issue);
+        const decision = findDecision(comments, item.planCommentId ?? 0);
+        if (decision) {
+          outcome = decision.decision === "approved" ? "approved" : "rejected";
+          if (decision.decision === "rejected") {
+            await forge.comment(issue, `${STATUS_MARKER}\n**homonculus — plan rejected.** ${decision.reason || ""} Item cancelled.`).catch(() => {});
+          }
+        }
+      }
+      if (!outcome) {
+        if (!wait) {
+          log.info(`# ${issue}: plan awaiting approval; exiting (--no-wait)`);
+          break;
+        }
+        if (!announcedWaiting) {
+          log.info(`#${issue}: waiting for plan approval — reply '/homonculus approve' on the issue, or run 'homonculus approve ${issue}'`);
+          announcedWaiting = true;
+        }
+        await sleep(pollMs);
+        continue;
+      }
+      if (outcome === "approved") store.patchItem(repo, issue, { planApproved: true });
+      const t = transition(state, outcome, budget);
+      store.addEvent(repo, issue, "state_change", undefined, { from: state, to: t.state, outcome });
+      store.patchItem(repo, issue, { state: t.state });
+      if (t.stop) break;
+      continue;
+    }
+
+    const station = STATION_MAP[state];
+    if (!station) break;
+
+    const ctx: StationContext = {
+      repo,
+      issue,
+      issueTitle: issueInfo.title,
+      issueBody: issueInfo.body,
+      root,
+      worktree: wt.path,
+      branch: wt.branch,
+      baseBranch,
+      artifacts,
+      config,
+      store,
+      runtime: deps.runtime,
+      forge,
+      item,
+      autoApprove: opts.autoApprove ?? false,
+      onEvent: opts.onEvent,
+    };
+
+    log.step(state, "starting");
+    store.addEvent(repo, issue, "station_start", state);
+    store.patchItem(repo, issue, { lastStation: state });
+
+    let result: StationResult;
+    try {
+      result = await station(ctx);
+    } catch (err) {
+      result = { outcome: "error", detail: (err as Error).message };
+      log.error(`${state}: ${(err as Error).message}`);
+    }
+    if (result.session) {
+      store.recordSession(
+        repo, issue, state,
+        result.session.sessionId, result.session.messageId,
+        result.session.cost, result.session.tokensIn, result.session.tokensOut,
+      );
+    }
+    store.addEvent(repo, issue, "station_end", state, { outcome: result.outcome, detail: result.detail });
+
+    const t = transition(state, result.outcome, budget);
+    const patch: ItemPatch = { state: t.state };
+    if (t.countCycle === "fix") patch.fixCycles = item.fixCycles + 1;
+    if (t.countCycle === "review") patch.reviewCycles = item.reviewCycles + 1;
+    if (t.state === "failed" || t.state === "needs_human") patch.error = result.detail ?? t.reason ?? null;
+    else patch.error = null;
+    store.patchItem(repo, issue, patch);
+    store.addEvent(repo, issue, "state_change", state, { from: state, to: t.state, reason: t.reason, detail: result.detail });
+
+    if (t.state === "needs_human" || t.state === "failed") {
+      await escalate(deps, issue, t.state, t.reason ?? result.detail ?? "Station failed.");
+    }
+    if (t.stop) break;
+  }
+
+  item = store.getItem(repo, issue)!;
+  store.addEvent(repo, issue, "run_end", undefined, { state: item.state });
+  return item;
+}
