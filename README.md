@@ -139,8 +139,9 @@ touching the pipeline.
 ## Development
 
 ```sh
-npm test                       # unit + local end-to-end integration tests
-npx tsx scripts/smoke-runtime.ts   # live OpenCode adapter smoke test
+npm test                       # unit + integration + property-based tests
+npx tsx scripts/smoke-runtime.ts      # live OpenCode adapter smoke test
+npx tsx scripts/smoke-permissions.ts  # live read-only/execute permission canary
 npm run typecheck
 ```
 
@@ -148,6 +149,12 @@ The integration tests (`src/pipeline/runner.test.ts`) run the whole pipeline aga
 real local git repo (bare origin, worktree, commit, push) with a mock runtime and forge —
 covering the happy path, approval gate + resume, comment approval/rejection, and fix-budget
 escalation, without touching the network.
+
+A fast-check property (`src/pipeline/commit-scope.prop.test.ts`) locks the commit-scope
+invariant: for arbitrary setup-induced dirt and execute changes, the shipped commit
+contains exactly the execute changes. It was proven red on the pre-fix code and green on
+the fix. The read-only safety invariant depends on OpenCode's live permission semantics,
+so it is guarded by the runnable `smoke-permissions.ts` canary rather than a pure property.
 
 ## Roadmap
 
