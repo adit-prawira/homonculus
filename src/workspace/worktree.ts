@@ -48,6 +48,17 @@ export function removeWorktree(root: string, path: string): void {
   git(["worktree", "prune"], root);
 }
 
+/**
+ * Discard setup-induced noise so EXECUTE starts from a pristine baseline.
+ * Setup (e.g. `npm install`) can modify tracked files (lockfile annotations) or
+ * create untracked files; none of that belongs in the item's PR. Gitignored
+ * artifacts like node_modules are preserved.
+ */
+export function pristineWorktree(worktree: string): void {
+  git(["checkout", "--", "."], worktree);
+  git(["clean", "-fd"], worktree);
+}
+
 export function hasChanges(worktree: string): boolean {
   return git(["status", "--porcelain"], worktree).length > 0;
 }

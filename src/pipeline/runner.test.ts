@@ -212,4 +212,22 @@ describe("factory end-to-end (local git, mock runtime/forge)", () => {
     expect(resumed.state).toBe("cancelled");
     expect(forge.prs).toHaveLength(0);
   });
+
+  it("keeps setup-induced noise out of the shipped commit", async () => {
+    // setup dirties a tracked file (like npm's lockfile annotation); the PR must not carry it.
+    const h = harness({ commands: { setup: "echo setup-noise >> README.md", test: "test -f output.txt" } });
+    active = h;
+    const forge = mockForge();
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
+      13,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("done");
+    const files = git(["show", "--name-only", "--format=", "origin/homonculus/issue-13"], h.root).trim();
+    expect(files).toBe("output.txt");
+    // The tracked README.md is back to its committed content in the worktree.
+    const readme = fs.readFileSync(path.join(item.worktree!, "README.md"), "utf8");
+    expect(readme).not.toContain("setup-noise");
+  });
 });

@@ -14,7 +14,7 @@ import type { AgentRuntime } from "../runtime/types.js";
 import type { ItemPatch, ItemRow, Store } from "../state/store.js";
 import { exec } from "../util/exec.js";
 import { log } from "../util/log.js";
-import { ensureWorktree } from "../workspace/worktree.js";
+import { ensureWorktree, pristineWorktree } from "../workspace/worktree.js";
 import { PAUSED_STATES, TERMINAL_STATES, transition, type ItemState } from "./states.js";
 
 const STATION_MAP: Partial<Record<ItemState, (ctx: StationContext) => Promise<StationResult>>> = {
@@ -106,6 +106,8 @@ export async function runItem(deps: RunnerDeps, issue: number, opts: RunnerOptio
       await escalate(deps, issue, "failed", "The configured setup command failed in the worktree.");
       return store.getItem(repo, issue)!;
     }
+    // Setup can dirty tracked files (e.g. npm's lockfile annotation); start EXECUTE clean.
+    pristineWorktree(wt.path);
     store.patchItem(repo, issue, { setupDone: true });
   } else if (!item.setupDone) {
     store.patchItem(repo, issue, { setupDone: true });

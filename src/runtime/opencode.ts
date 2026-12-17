@@ -11,41 +11,27 @@ import {
 
 type Permission = { action: string; resource: string; effect: "allow" | "deny" | "ask" };
 
-const allow = (action: string): Permission => ({ action, resource: "*", effect: "allow" });
-const deny = (action: string): Permission => ({ action, resource: "*", effect: "deny" });
+const rule = (action: string, effect: "allow" | "deny"): Permission => ({ action, resource: "*", effect });
+
+// V2 permission rules are last-match-wins, and a denied tool is removed from the
+// agent's toolset entirely. So: lay down a catch-all, then override specifics after it.
 
 /** Full autonomy inside the disposable worktree; humans gate at plan approval and PR review. */
 const EXECUTE_PERMISSIONS: Permission[] = [
-  allow("edit"),
-  allow("bash"),
-  allow("write"),
-  allow("patch"),
-  allow("read"),
-  allow("glob"),
-  allow("grep"),
-  allow("list"),
-  allow("codesearch"),
-  allow("webfetch"),
-  allow("external_directory"),
-  deny("question"),
-  deny("task"),
+  rule("*", "allow"),
+  rule("question", "deny"), // headless: a form would hang the session
+  rule("subagent", "deny"), // v1 determinism: no nested agents
 ];
 
-/** Read-only stations: inspect and report, never mutate. */
+/** Read-only stations: a strict allowlist of inspection tools; everything else removed. */
 const READ_ONLY_PERMISSIONS: Permission[] = [
-  allow("read"),
-  allow("glob"),
-  allow("grep"),
-  allow("list"),
-  allow("codesearch"),
-  allow("webfetch"),
-  allow("external_directory"),
-  deny("edit"),
-  deny("bash"),
-  deny("write"),
-  deny("patch"),
-  deny("question"),
-  deny("task"),
+  rule("*", "deny"),
+  rule("read", "allow"),
+  rule("glob", "allow"),
+  rule("grep", "allow"),
+  rule("list", "allow"),
+  rule("codesearch", "allow"),
+  rule("webfetch", "allow"),
 ];
 
 export interface OpenCodeRuntimeOptions {
@@ -106,7 +92,7 @@ export class OpenCodeRuntime implements AgentRuntime {
         if (!listener) continue;
         const status =
           ev.type === "session.tool.called" ? "running" : ev.type === "session.tool.success" ? "completed" : "error";
-        listener({ kind: "tool", status, title: toolTitle(data.input) });
+        listener({ kind: "tool", tool: inferTool(data.input), status, title: toolTitle(data.input) });
       }
     } catch (err) {
       if (!signal.aborted) log.debug(`event stream ended: ${(err as Error).message}`);
@@ -166,6 +152,18 @@ export class OpenCodeRuntime implements AgentRuntime {
     this.client = null;
     this.starting = null;
   }
+}
+
+/** Infer a tool name from its input (V2 tool events don't carry the name). */
+function inferTool(input?: Record<string, unknown>): string {
+  if (!input) return "tool";
+  if (typeof input.command === "string") return "bash";
+  if (typeof input.filePath === "string") return "edit";
+  if (typeof input.pattern === "string") return "grep";
+  if (typeof input.query === "string") return "codesearch";
+  if (typeof input.url === "string") return "webfetch";
+  if (typeof input.path === "string") return "list";
+  return "tool";
 }
 
 /** Derive a short progress label from a tool's input. */
