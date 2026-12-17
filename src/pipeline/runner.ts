@@ -213,6 +213,9 @@ export async function runItem(deps: RunnerDeps, issue: number, opts: RunnerOptio
         result.session.cost, result.session.tokensIn, result.session.tokensOut,
       );
     }
+    for (const s of result.sessions ?? []) {
+      store.recordSession(repo, issue, state, s.sessionId, s.messageId, s.cost, s.tokensIn, s.tokensOut);
+    }
     store.addEvent(repo, issue, "station_end", state, { outcome: result.outcome, detail: result.detail });
     if (result.evidence) {
       store.recordEvidence(repo, issue, state, result.evidence);

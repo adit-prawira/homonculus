@@ -120,21 +120,25 @@ export class OpenCodeRuntime implements AgentRuntime {
     const client = await this.ensureClient();
     const model = opts.model ? parseModel(opts.model) : null;
 
-    const session = await client.session.create({
-      title: opts.sessionTitle,
-      location: { directory: opts.directory },
-      permissions: permissionsFor(opts),
-      ...(model ? { model: { providerID: model.providerID, id: model.modelID, ...(model.variant ? { variant: model.variant } : {}) } } : {}),
-    });
-    const sessionId = session.id;
+    let sessionId = opts.sessionId;
+    if (!sessionId) {
+      const session = await client.session.create({
+        title: opts.sessionTitle,
+        location: { directory: opts.directory },
+        permissions: permissionsFor(opts),
+        ...(model ? { model: { providerID: model.providerID, id: model.modelID, ...(model.variant ? { variant: model.variant } : {}) } } : {}),
+      });
+      sessionId = session.id;
+    }
     if (opts.onEvent) this.listeners.set(sessionId, opts.onEvent);
 
     const timeoutMs = opts.timeoutMs ?? 30 * 60_000;
     try {
       // V2 prompts carry no system field; station instructions lead the message.
+      // A same-session retry sends only the corrective prompt (context is already there).
       await client.session.prompt({
         sessionID: sessionId,
-        text: `${opts.system}\n\n---\n\n${opts.prompt}`,
+        text: opts.system ? `${opts.system}\n\n---\n\n${opts.prompt}` : opts.prompt,
       });
 
       await this.waitWithTimeout(client, sessionId, timeoutMs);

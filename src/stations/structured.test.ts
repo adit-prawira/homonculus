@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { extractJson, planOutputSchema, StructuredOutputError } from "./structured.js";
+import type { AgentRuntime, StationRunOptions, StationRunResult } from "../runtime/types.js";
+import { extractJson, planOutputSchema, runStructured, StructuredOutputError } from "./structured.js";
 
 describe("extractJson", () => {
   it("parses a bare JSON object", () => {
@@ -34,5 +35,44 @@ describe("output schemas", () => {
 
   it("rejects missing required fields", () => {
     expect(planOutputSchema.safeParse({ title: "t" }).success).toBe(false);
+  });
+});
+
+describe("runStructured retry", () => {
+  const opts: StationRunOptions = {
+    directory: "/tmp/wt",
+    sessionTitle: "homonculus #1 plan",
+    system: "STATION INSTRUCTIONS",
+    prompt: "THE FULL TASK PROMPT",
+  };
+
+  it("retries malformed output in the SAME session with a short corrective prompt", async () => {
+    const calls: StationRunOptions[] = [];
+    const runtime: AgentRuntime = {
+      async run(o) {
+        calls.push(o);
+        const text = calls.length === 1 ? "not json at all" : '{"title":"t","summary":"s","plan":"p"}';
+        return { sessionId: "ses_1", messageId: `msg_${calls.length}`, text, cost: 0.01, tokensIn: 10, tokensOut: 20 };
+      },
+      async close() {},
+    };
+    const { output } = await runStructured(runtime, opts, planOutputSchema);
+    expect(output.title).toBe("t");
+    expect(calls).toHaveLength(2);
+    // Retry keeps the session, drops the system preamble, and does not resend the task.
+    expect(calls[1]?.sessionId).toBe("ses_1");
+    expect(calls[1]?.system).toBe("");
+    expect(calls[1]?.prompt).not.toContain("THE FULL TASK PROMPT");
+    expect(calls[1]?.prompt).toContain("could not be parsed");
+  });
+
+  it("throws after the second malformed reply", async () => {
+    const runtime: AgentRuntime = {
+      async run() {
+        return { sessionId: "ses_1", messageId: "m", text: "still not json", cost: 0, tokensIn: 0, tokensOut: 0 };
+      },
+      async close() {},
+    };
+    await expect(runStructured(runtime, opts, planOutputSchema)).rejects.toThrow(StructuredOutputError);
   });
 });

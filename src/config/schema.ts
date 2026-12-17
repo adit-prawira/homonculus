@@ -3,9 +3,14 @@ import { z } from "zod";
 export const STATIONS = ["spec", "plan", "execute", "verify", "review", "pr"] as const;
 export type StationName = (typeof STATIONS)[number];
 
+/** "provider/model" or "provider/model#variant"; validated at load so a typo fails before credits are spent. */
+const modelRef = z
+  .string()
+  .regex(/^[^/\s#]+\/[^#\s]+(#[^#\s]+)?$/, "model must be 'provider/model' or 'provider/model#variant'");
+
 const stationOverride = z
   .object({
-    model: z.string().optional(),
+    model: modelRef.optional(),
   })
   .strict();
 
@@ -51,9 +56,20 @@ export const configSchema = z
     review: z
       .object({
         maxReviewCycles: z.number().int().min(0).max(5).default(1),
+        /** single: one read-only reviewer (rung 2). adversarial: run-proven review (rung 4). */
+        mode: z.enum(["single", "adversarial"]).default("single"),
+        adversaries: z
+          .object({
+            /** Seat count when models is empty. */
+            count: z.number().int().min(1).max(5).default(3),
+            /** One model per seat; overrides count when non-empty. Diversity catches different bugs. */
+            models: z.array(modelRef).default([]),
+          })
+          .strict()
+          .default({ count: 3, models: [] }),
       })
       .strict()
-      .default({ maxReviewCycles: 1 }),
+      .default({ maxReviewCycles: 1, mode: "single", adversaries: { count: 3, models: [] } }),
     /** Behavioral verification: drive the real app via a per-repo verification skill. */
     verification: z
       .object({
@@ -81,7 +97,7 @@ export const configSchema = z
       .strict()
       .default({ requiredRung: { low: 4, medium: 5, high: 5 } }),
     /** Default model for all stations, as "provider/model". Omit to use OpenCode's default. */
-    model: z.string().optional(),
+    model: modelRef.optional(),
     stations: z
       .object({
         spec: stationOverride.optional(),

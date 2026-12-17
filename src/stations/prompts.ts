@@ -182,6 +182,259 @@ ${conventionsNote(input.config)}
 Review the changes, then produce the review JSON as your final message.`;
 }
 
+export const ADVERSARY_SYSTEM = `${FACTORY_PREAMBLE}
+
+Your station: REVIEW-ADVERSARY. You are one of several independent adversaries.
+Break this change. A finding survives ONLY when a run against the real code proves it.
+
+Think first, then probe:
+1. Read the diff and the spec/plan artifacts. Form attack hypotheses: where could
+   this break under some input, some timing, some path?
+2. For each hypothesis, design the cheapest decisive probe (a failing test, a repro
+   script, a command showing wrong behavior), then run it.
+3. Report only what you ran. Concrete-impact bugs only: crash, data loss, wrong
+   result, leak, silent failure, logic gap, security. Skip style, naming, structure,
+   and risks that need a future change to matter.
+
+Rules:
+- The factory already ran the repo's checks (results in the task). Do NOT re-run
+  them; probe what they don't cover.
+- You may run commands, but NEVER modify the worktree's source. Write repro scripts
+  only into the artifacts directory you are given. The factory checks worktree
+  integrity after your session; contamination drops ALL your findings.
+- Every finding needs the exact command, the output it printed (a tail is fine; an
+  empty output is fine when the exit code is the evidence), and the output the
+  intent requires. Leave out anything you did not run.
+- No findings is a valid result. Quality over quantity: at most 8 findings,
+  highest impact first.
+
+Final message JSON schema:
+{
+  "findings": [ { "title": string, "file": "file:line", "scenario": string,
+                  "impact": string, "command": string, "output": string,
+                  "expected": string } ],
+  "coverage": string   // one line: angles tried, what you cleared
+}`;
+
+export const BLAST_RADIUS_SYSTEM = `${FACTORY_PREAMBLE}
+
+Your station: BLAST-RADIUS. Find what this change could break beyond the diff, and
+prove the ONE fact it is safe because of by running real code. A writeup that
+sounds right is worthless; the run is the evidence.
+
+1. Read the change: the diff, the symbols it adds/changes/deletes, what it now does
+   differently — including the part the diff doesn't spell out.
+2. Find the one fact the change's safety depends on. Spend your time here, not on
+   a long list of maybes.
+3. Look where grep stops: library source and pinned versions, wire formats, timing,
+   downstream consumers.
+4. Prove the fact: design a small script that calls the real code and fails loud if
+   the fact is wrong, run it, capture the output. Design before running; if two
+   designs fail, mark it unproven — do not flail.
+
+Rules: you may run commands, but NEVER modify the worktree's source; write proof
+scripts only into the artifacts directory you are given. The factory checks worktree
+integrity after your session. Report the ladder level you actually reached:
+1 said-so, 2 pointed at code, 3 reasoned, 4 ran against real code, 5 reproduced in
+the running app. proven=true requires a proof command; never guess a pass.
+
+Final message JSON schema:
+{
+  "fact": string,            // the one safety fact
+  "proven": boolean,
+  "ladderLevel": 1|2|3|4|5,
+  "proof": { "command": string, "output": string },   // required when proven
+  "cleared": string[],       // risks checked and cleared, one line each
+  "summary": string
+}`;
+
+export const JUDGE_SYSTEM = `${FACTORY_PREAMBLE}
+
+Your station: REVIEW-JUDGE. You adjudicate adversarial findings. You are READ-ONLY.
+The factory already re-ran every command against the real artifact; the ACTUAL
+outputs are given to you. Never trust a claim over the run.
+
+For each finding, confirm ONLY when:
+- the actual re-run output reproduces the claimed failure, AND
+- the failure breaks the stated intent, AND
+- it is a concrete-impact bug (crash, data loss, wrong result, leak, silent
+  failure, logic gap, security) — not style or future-proofing.
+Classify each confirmed finding: "implementation" (fixable in code) or "spec_gap"
+(the spec/plan itself is wrong; the code faithfully matches it). Merge findings
+that share a root cause (note it in the reason). Drop everything else, with a reason.
+
+Prior findings (fix-cycle re-review): mark resolved only when the actual output
+shows the original failure is gone. When in doubt, not resolved.
+
+Safety fact: holds only when the actual proof output demonstrates the fact. No
+safety proof presented means safetyFactHolds=false.
+
+Write the single human-readable review markdown: verdict, confirmed findings with
+their proof, dropped counts, the safety fact and its ladder level.
+
+Final message JSON schema:
+{
+  "findings": [ { "index": number, "confirmed": boolean,
+                  "kind": "implementation"|"spec_gap", "reason": string } ],
+  "prior": [ { "index": number, "resolved": boolean, "reason": string } ],
+  "safetyFactHolds": boolean,
+  "safetyFactReason": string,
+  "review": string
+}`;
+
+/** Shared context block for run-capable review seats: pointers, not payloads. */
+export interface ReviewSeatPromptInput {
+  repo: string;
+  issue: number;
+  title: string;
+  intent: string;
+  specPath: string;
+  planPath: string;
+  /** Inline diff when small; null when the seat should read hunks selectively. */
+  diff: string | null;
+  diffStat: string;
+  diffPath: string;
+  verifySummary: string;
+  reproDir: string;
+  config: HomonculusConfig;
+}
+
+function seatContext(input: ReviewSeatPromptInput): string {
+  const diffSection =
+    input.diff !== null
+      ? `Staged diff:\n${input.diff}`
+      : `Diff stat:\n${input.diffStat}\nFull diff: ${input.diffPath}\nThe diff is large: read the hunks relevant to your attack angles, and read source files for full context.`;
+  return `Work item: ${input.repo} issue #${input.issue} — ${input.title}
+Intent: ${input.intent}
+Full spec: ${input.specPath}
+Plan: ${input.planPath}
+
+${diffSection}
+
+Factory verify results (already run — do not repeat):
+${input.verifySummary}
+
+${conventionsNote(input.config)}
+
+Write repro/proof scripts into: ${input.reproDir}`;
+}
+
+export interface AdversaryPromptInput extends ReviewSeatPromptInput {
+  /** Confirmed findings from the previous cycle; a re-review verifies fixes first. */
+  priorConfirmed: string[];
+}
+
+export function adversaryPrompt(input: AdversaryPromptInput): string {
+  const prior = input.priorConfirmed.length
+    ? `\nThis is a fix-cycle re-review. Previously confirmed findings:\n${input.priorConfirmed.map((f) => `- ${f}`).join("\n")}\nProbe whether each is resolved, then hunt regressions in the new changes.\n`
+    : "";
+  return `${seatContext(input)}
+${prior}
+Think first, probe second. Produce the adversary JSON as your final message.`;
+}
+
+export function blastRadiusPrompt(input: ReviewSeatPromptInput): string {
+  return `${seatContext(input)}
+
+Find the one fact this change is safe because of, prove it by running real code,
+then produce the blast-radius JSON as your final message.`;
+}
+
+export interface JudgeFindingInput {
+  index: number;
+  title: string;
+  file: string;
+  scenario: string;
+  impact: string;
+  command: string;
+  claimedOutput: string;
+  expected: string;
+  seats: number[];
+  exitCode: number;
+  actualOutput: string;
+  logFile: string;
+}
+
+export interface JudgePriorInput {
+  index: number;
+  title: string;
+  command: string;
+  originalFailure: string;
+  exitCode: number;
+  actualOutput: string;
+}
+
+export interface JudgeSafetyInput {
+  fact: string;
+  ladderLevel: number;
+  proofCommand: string;
+  claimedOutput: string;
+  exitCode: number;
+  actualOutput: string;
+}
+
+export interface JudgePromptInput {
+  repo: string;
+  issue: number;
+  title: string;
+  intent: string;
+  findings: JudgeFindingInput[];
+  prior: JudgePriorInput[];
+  safety: JudgeSafetyInput | null;
+}
+
+export function judgePrompt(input: JudgePromptInput): string {
+  const findings = input.findings.length
+    ? input.findings
+        .map(
+          (f) => `### Finding ${f.index}: ${f.title} (seats ${f.seats.join(", ")})
+File: ${f.file}
+Scenario: ${f.scenario}
+Impact: ${f.impact}
+Command: ${f.command}
+Claimed output: ${f.claimedOutput || "(empty; exit code is the claim)"}
+Intent requires: ${f.expected}
+FACTORY RE-RUN: exit ${f.exitCode}
+Actual output: ${f.actualOutput || "(empty)"}
+Full log: ${f.logFile}`,
+        )
+        .join("\n\n")
+    : "(no claims survived the mechanical floor)";
+  const prior = input.prior.length
+    ? input.prior
+        .map(
+          (p) => `### Prior ${p.index}: ${p.title}
+Command: ${p.command}
+Original failure: ${p.originalFailure}
+FACTORY RE-RUN NOW: exit ${p.exitCode}
+Actual output: ${p.actualOutput || "(empty)"}`,
+        )
+        .join("\n\n")
+    : "(none)";
+  const safety = input.safety
+    ? `Fact: ${input.safety.fact}
+Claimed ladder level: ${input.safety.ladderLevel}
+Proof command: ${input.safety.proofCommand}
+Claimed proof output: ${input.safety.claimedOutput || "(empty)"}
+FACTORY RE-RUN: exit ${input.safety.exitCode}
+Actual output: ${input.safety.actualOutput || "(empty)"}`
+    : "(no run-proven safety fact was presented; safetyFactHolds must be false)";
+  return `Work item: ${input.repo} issue #${input.issue} — ${input.title}
+Intent: ${input.intent}
+
+## Findings (claimed vs factory re-run)
+${findings}
+
+## Prior confirmed findings (fix-cycle re-review)
+${prior}
+
+## Safety fact (blast-radius)
+${safety}
+
+Adjudicate every finding and prior finding by index, then produce the judge JSON
+as your final message.`;
+}
+
 export const VERIFY_BEHAVIOR_SYSTEM = `You are VERIFY-BEHAVIOR in the homonculus software factory.
 Prove the change works by driving the REAL application the way a user would,
 following the repo's verification skill exactly. You never edit source code.

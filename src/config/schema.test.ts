@@ -8,6 +8,8 @@ describe("config schema", () => {
     expect(c.gates.plan).toBe("approval");
     expect(c.verify.maxFixCycles).toBe(3);
     expect(c.review.maxReviewCycles).toBe(1);
+    expect(c.review.mode).toBe("single");
+    expect(c.review.adversaries).toEqual({ count: 3, models: [] });
     expect(c.runtime.stationTimeoutMin).toBe(30);
     expect(c.conventions).toContain("AGENTS.md");
   });
@@ -27,5 +29,28 @@ describe("config schema", () => {
   it("accepts per-station model overrides", () => {
     const c = parseConfig({ model: "opencode-go/gpt-6-luna", stations: { execute: { model: "opencode-go/kimi-k3.1-pro" } } });
     expect(c.stations.execute?.model).toBe("opencode-go/kimi-k3.1-pro");
+  });
+
+  it("accepts adversarial review config with a model pool", () => {
+    const c = parseConfig({
+      review: {
+        mode: "adversarial",
+        adversaries: { models: ["opencode-go/kimi-k3.1-pro#high", "opencode-go/gpt-6-luna#high"] },
+      },
+    });
+    expect(c.review.mode).toBe("adversarial");
+    expect(c.review.adversaries.models).toHaveLength(2);
+    expect(c.review.adversaries.count).toBe(3);
+  });
+
+  it("rejects malformed model references at load time (fail before credits are spent)", () => {
+    expect(() => parseConfig({ model: "bash" })).toThrow();
+    expect(() => parseConfig({ model: "provider-only" })).toThrow();
+    expect(() => parseConfig({ model: "provider/" })).toThrow();
+    expect(() => parseConfig({ stations: { execute: { model: "no-slash" } } })).toThrow();
+    expect(() => parseConfig({ review: { adversaries: { models: ["ok/model", "bad"] } } })).toThrow();
+    expect(() => parseConfig({ review: { mode: "yolo" } })).toThrow();
+    expect(() => parseConfig({ review: { adversaries: { count: 0 } } })).toThrow();
+    expect(() => parseConfig({ review: { adversaries: { count: 6 } } })).toThrow();
   });
 });

@@ -8,6 +8,6 @@
   },
   "gates": { "plan": "approval" },
   "verify": { "maxFixCycles": 3, "commandTimeoutMin": 20 },
-  "review": { "maxReviewCycles": 1 },
+  "review": { "maxReviewCycles": 1, "mode": "single" },
   "conventions": ["AGENTS.md", "CLAUDE.md"]
 }

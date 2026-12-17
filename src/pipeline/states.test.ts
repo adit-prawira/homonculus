@@ -65,6 +65,12 @@ describe("pipeline state machine", () => {
     expect(exhausted.stop).toBe(false);
   });
 
+  it("inconclusive review escalates; it never auto-proceeds", () => {
+    const t = transition("review", "inconclusive", budget());
+    expect(t.state).toBe("needs_human");
+    expect(t.stop).toBe(true);
+  });
+
   it("blocks spec with open questions", () => {
     const t = transition("spec", "blocked", budget());
     expect(t.state).toBe("needs_human");

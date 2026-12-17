@@ -283,3 +283,276 @@ describe("factory end-to-end (local git, mock runtime/forge)", () => {
     expect(behavior?.verdict).toBe("inconclusive");
   });
 });
+
+/** Scripted adversarial-review mock: seats read the real worktree; the factory re-runs are real exec. */
+interface AdversarialScenario {
+  executeContent?: string[];
+  adversary?: (seat: number, worktree: string) => Record<string, unknown> | "throw" | "contaminate";
+  blast?: (worktree: string) => Record<string, unknown> | "throw";
+  judge?: (worktree: string) => Record<string, unknown>;
+}
+
+function contentOf(worktree: string): string {
+  return fs.readFileSync(path.join(worktree, "output.txt"), "utf8").trim();
+}
+
+function adversarialMockRuntime(scenario: AdversarialScenario = {}): AgentRuntime {
+  let executeCalls = 0;
+  let call = 0;
+  const defaultAdversary = (wt: string) =>
+    contentOf(wt) !== "hello"
+      ? {
+          findings: [
+            {
+              title: "wrong content",
+              file: "output.txt:1",
+              scenario: "spec requires hello",
+              impact: "wrong result",
+              command: "cat output.txt",
+              output: contentOf(wt),
+              expected: "hello",
+            },
+          ],
+          coverage: "probed file content",
+        }
+      : { findings: [], coverage: "probed file content; clean" };
+  const defaultBlast = (wt: string) => {
+    const proven = contentOf(wt) === "hello";
+    return {
+      fact: "output.txt contains the required greeting",
+      proven,
+      ladderLevel: proven ? 4 : 3,
+      ...(proven ? { proof: { command: "grep -q hello output.txt", output: "(exit 0)" } } : {}),
+      cleared: [],
+      summary: proven ? "proved by grep" : "could not prove",
+    };
+  };
+  const defaultJudge = (wt: string) => {
+    const wrong = contentOf(wt) !== "hello";
+    return {
+      findings: wrong ? [{ index: 0, confirmed: true, kind: "implementation", reason: "re-run shows wrong content" }] : [],
+      prior: [{ index: 0, resolved: !wrong, reason: wrong ? "still wrong" : "content now hello" }],
+      safetyFactHolds: !wrong,
+      safetyFactReason: wrong ? "file lacks hello" : "grep exit 0 proves hello",
+      review: wrong ? "## Review\nConfirmed: wrong content." : "## Review\nNo verified findings; safety fact proven.",
+    };
+  };
+  return {
+    async run(o: StationRunOptions): Promise<StationRunResult> {
+      call++;
+      const station = o.sessionTitle.split(" ").pop() ?? "";
+      const wt = o.directory;
+      let out: unknown;
+      if (station === "spec") {
+        out = { ready: true, summary: "Write output.txt with hello", spec: "# Spec\nWrite output.txt containing hello", questions: [] };
+      } else if (station === "plan") {
+        out = { title: "Add output file", summary: "write a file", plan: "# Plan\nCreate output.txt with hello", testStrategy: "test -f output.txt", risks: [] };
+      } else if (station === "execute") {
+        const contents = scenario.executeContent ?? ["done", "hello"];
+        const content = contents[Math.min(executeCalls, contents.length - 1)]!;
+        executeCalls++;
+        fs.writeFileSync(path.join(wt, "output.txt"), content + "\n");
+        out = { summary: "wrote output.txt", changes: ["output.txt"] };
+      } else if (station.startsWith("adversary-")) {
+        const seat = Number(station.split("-")[1]);
+        const behavior = scenario.adversary?.(seat, wt) ?? defaultAdversary(wt);
+        if (behavior === "throw") throw new Error(`adversary ${seat} crashed`);
+        if (behavior === "contaminate") {
+          fs.writeFileSync(path.join(wt, "stray.txt"), "junk\n");
+          out = { findings: [{ title: "t", file: "f:1", scenario: "s", impact: "i", command: "cat output.txt", output: "x", expected: "y" }], coverage: "" };
+        } else {
+          out = behavior;
+        }
+      } else if (station === "blast-radius") {
+        const behavior = scenario.blast?.(wt) ?? defaultBlast(wt);
+        if (behavior === "throw") throw new Error("blast-radius crashed");
+        out = behavior;
+      } else if (station === "review") {
+        out = scenario.judge?.(wt) ?? defaultJudge(wt);
+      } else {
+        out = {};
+      }
+      return { sessionId: `ses_${station}_${call}`, messageId: `msg_${call}`, text: JSON.stringify(out), cost: 0.01, tokensIn: 10, tokensOut: 20 };
+    },
+    async close() {},
+  };
+}
+
+function adversarialHarness(): Harness {
+  return harness({ review: { mode: "adversarial", adversaries: { count: 3 } } });
+}
+
+function reviewReport(home: string, issue: number): Record<string, any> {
+  return JSON.parse(fs.readFileSync(path.join(home, "items", "acme-widget", String(issue), "review-adversarial.json"), "utf8"));
+}
+
+describe("adversarial review end-to-end (local git, mock seats, REAL factory re-runs)", () => {
+  it("confirmed finding loops to a fix; re-review proves resolution and ships at rung 4", async () => {
+    const h = adversarialHarness();
+    active = h;
+    const forge = mockForge();
+    const item = await runItem(
+      { store: h.store, runtime: adversarialMockRuntime(), forge, loaded: h.loaded },
+      21,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("done");
+    expect(item.reviewCycles).toBe(1);
+    const evidence = h.store.evidence("acme/widget", 21).filter((e) => e.station === "review");
+    expect(evidence[0]?.verdict).toBe("not_verified"); // cycle 0: confirmed finding
+    expect(evidence[1]?.verdict).toBe("verified"); // cycle 1: resolved + safety proven
+    expect(evidence[1]?.rung).toBe(4);
+    const report = reviewReport(h.home, 21);
+    expect(report.cycle).toBe(1);
+    expect(report.prior[0].resolved).toBe(true);
+    expect(report.safetyFact.holds).toBe(true);
+    // Every seat session is recorded: 3 adversaries + blast-radius + judge, per cycle.
+    const reviewSessions = h.store.sessions("acme/widget", 21).filter((s) => s.station === "review");
+    expect(reviewSessions).toHaveLength(10);
+    // Re-run logs are real artifacts.
+    const artDir = path.join(h.home, "items", "acme-widget", "21");
+    expect(fs.existsSync(path.join(artDir, "review-rerun-0", "finding-0.log"))).toBe(true);
+    expect(fs.existsSync(path.join(artDir, "review-rerun-1", "safety-proof.log"))).toBe(true);
+  });
+
+  it("acceptance: unproven findings are dropped; 'no verified findings' + proven safety ships", async () => {
+    const h = adversarialHarness();
+    active = h;
+    const forge = mockForge();
+    const bogus = { title: "spurious file", file: "output.txt:1", scenario: "file should not exist", impact: "wrong result", command: "test -f output.txt", output: "", expected: "file absent" };
+    const unrun = { ...bogus, title: "unrun claim", command: "" };
+    const item = await runItem(
+      {
+        store: h.store,
+        runtime: adversarialMockRuntime({
+          executeContent: ["hello"],
+          adversary: (seat) => (seat === 1 ? { findings: [bogus, unrun], coverage: "probed" } : { findings: [], coverage: "clean" }),
+          judge: () => ({
+            findings: [{ index: 0, confirmed: false, kind: "implementation", reason: "re-run exit 0; claimed failure absent" }],
+            prior: [],
+            safetyFactHolds: true,
+            safetyFactReason: "grep exit 0",
+            review: "## Review\nNo verified findings.",
+          }),
+        }),
+        forge,
+        loaded: h.loaded,
+      },
+      22,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("done");
+    expect(forge.prs).toHaveLength(1);
+    const report = reviewReport(h.home, 22);
+    expect(report.findings).toHaveLength(1);
+    expect(report.findings[0].confirmed).toBe(false); // did not reproduce -> dropped
+    expect(report.dropped).toHaveLength(1); // unrun claim dropped mechanically
+    expect(report.dropped[0].reason).toContain("no command");
+    expect(report.seats[0].dropped).toBe(2);
+    expect(report.summary).toContain("no verified findings");
+    const evidence = h.store.evidence("acme/widget", 22).find((e) => e.station === "review");
+    expect(evidence?.verdict).toBe("verified");
+    expect(evidence?.rung).toBe(4);
+  });
+
+  it("unproven safety fact with no findings escalates; inconclusive never ships", async () => {
+    const h = adversarialHarness();
+    active = h;
+    const forge = mockForge();
+    const item = await runItem(
+      {
+        store: h.store,
+        runtime: adversarialMockRuntime({
+          executeContent: ["hello"],
+          blast: () => ({ fact: "something", proven: false, ladderLevel: 3, cleared: [], summary: "could not prove" }),
+        }),
+        forge,
+        loaded: h.loaded,
+      },
+      23,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("needs_human");
+    expect(forge.prs).toHaveLength(0);
+    const evidence = h.store.evidence("acme/widget", 23).find((e) => e.station === "review");
+    expect(evidence?.verdict).toBe("inconclusive");
+  });
+
+  it("a confirmed spec gap escalates instead of burning a doomed fix cycle", async () => {
+    const h = adversarialHarness();
+    active = h;
+    const forge = mockForge();
+    const item = await runItem(
+      {
+        store: h.store,
+        runtime: adversarialMockRuntime({
+          judge: (wt) => ({
+            findings: [{ index: 0, confirmed: contentOf(wt) !== "hello", kind: "spec_gap", reason: "the spec itself is wrong" }],
+            prior: [],
+            safetyFactHolds: false,
+            safetyFactReason: "",
+            review: "## Review\nSpec gap.",
+          }),
+        }),
+        forge,
+        loaded: h.loaded,
+      },
+      24,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("needs_human");
+    expect(item.reviewCycles).toBe(0); // no fix cycle
+    expect(h.store.sessions("acme/widget", 24).filter((s) => s.station === "execute")).toHaveLength(1);
+    expect(forge.prs).toHaveLength(0);
+  });
+
+  it("a contaminating seat is restored from the patch; its findings drop; commit scope holds", async () => {
+    const h = adversarialHarness();
+    active = h;
+    const forge = mockForge();
+    const item = await runItem(
+      {
+        store: h.store,
+        runtime: adversarialMockRuntime({
+          executeContent: ["hello"],
+          adversary: (seat) => (seat === 1 ? "contaminate" : { findings: [], coverage: "clean" }),
+        }),
+        forge,
+        loaded: h.loaded,
+      },
+      25,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state, item.error ?? "no error detail").toBe("done");
+    const report = reviewReport(h.home, 25);
+    expect(report.seats[0].status).toBe("contaminated");
+    expect(report.findings).toHaveLength(0); // contaminated seat's claims dropped
+    // The shipped commit contains exactly the execute change; the stray file is gone.
+    const files = git(["show", "--name-only", "--format=", "origin/homonculus/issue-25"], h.root).trim();
+    expect(files).toBe("output.txt");
+    expect(fs.existsSync(path.join(item.worktree!, "stray.txt"))).toBe(false);
+    expect(contentOf(item.worktree!)).toBe("hello");
+  });
+
+  it("all adversary seats failing is inconclusive, never a pass", async () => {
+    const h = adversarialHarness();
+    active = h;
+    const forge = mockForge();
+    const item = await runItem(
+      {
+        store: h.store,
+        runtime: adversarialMockRuntime({ executeContent: ["hello"], adversary: () => "throw" }),
+        forge,
+        loaded: h.loaded,
+      },
+      26,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("needs_human");
+    expect(forge.prs).toHaveLength(0);
+    const report = reviewReport(h.home, 26);
+    expect(report.seats.every((s: any) => s.status === "failed")).toBe(true);
+    const evidence = h.store.evidence("acme/widget", 26).find((e) => e.station === "review");
+    expect(evidence?.verdict).toBe("inconclusive");
+  });
+});

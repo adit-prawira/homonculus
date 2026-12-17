@@ -28,6 +28,15 @@ export function git(args: string[], cwd: string): string {
   return (res.stdout ?? "").trim();
 }
 
+/** Byte-exact stdout as a Buffer: patches and binary diffs must never be UTF-8 decoded. */
+export function gitBuffer(args: string[], cwd: string): Buffer {
+  const res = spawnSync("git", args, { cwd, maxBuffer: 64 * 1024 * 1024 });
+  if (res.status !== 0) {
+    throw new Error(`git ${args.join(" ")} failed in ${cwd}: ${(res.stderr?.toString() || "").trim()}`);
+  }
+  return res.stdout ?? Buffer.alloc(0);
+}
+
 export function gitQuiet(args: string[], cwd: string): string | null {
   const res = spawnSync("git", args, { cwd, encoding: "utf8" });
   if (res.status !== 0) return null;

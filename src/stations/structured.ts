@@ -50,6 +50,60 @@ export const behaviorOutputSchema = z.object({
 });
 export type BehaviorOutput = z.infer<typeof behaviorOutputSchema>;
 
+/** One adversary finding: a claim that must carry the exact run that proves it. */
+export const findingSchema = z.object({
+  title: z.string(),
+  file: z.string(),
+  scenario: z.string(),
+  impact: z.string(),
+  command: z.string(),
+  output: z.string(),
+  expected: z.string(),
+});
+
+export const adversaryOutputSchema = z.object({
+  findings: z.array(findingSchema).max(8).default([]),
+  /** One line: angles tried, what was cleared. */
+  coverage: z.string().default(""),
+});
+export type AdversaryOutput = z.infer<typeof adversaryOutputSchema>;
+
+export const blastRadiusOutputSchema = z.object({
+  fact: z.string(),
+  proven: z.boolean(),
+  ladderLevel: z.number().int().min(1).max(5),
+  proof: z.object({ command: z.string(), output: z.string() }).optional(),
+  cleared: z.array(z.string()).default([]),
+  summary: z.string(),
+});
+export type BlastRadiusOutput = z.infer<typeof blastRadiusOutputSchema>;
+
+export const judgeOutputSchema = z.object({
+  findings: z
+    .array(
+      z.object({
+        index: z.number().int().min(0),
+        confirmed: z.boolean(),
+        kind: z.enum(["implementation", "spec_gap"]).default("implementation"),
+        reason: z.string(),
+      }),
+    )
+    .default([]),
+  prior: z
+    .array(
+      z.object({
+        index: z.number().int().min(0),
+        resolved: z.boolean(),
+        reason: z.string(),
+      }),
+    )
+    .default([]),
+  safetyFactHolds: z.boolean().default(false),
+  safetyFactReason: z.string().default(""),
+  review: z.string(),
+});
+export type JudgeOutput = z.infer<typeof judgeOutputSchema>;
+
 export class StructuredOutputError extends Error {
   constructor(message: string, public rawText: string) {
     super(message);
@@ -94,7 +148,8 @@ export interface StructuredRun<T> {
 
 /**
  * Run a station session and parse its final message against a schema.
- * One automatic retry with a corrective prompt on malformed output.
+ * One automatic retry on malformed output: a short corrective message in the SAME
+ * session (the task context is already there; no cold full-prompt resend).
  */
 export async function runStructured<T>(
   runtime: AgentRuntime,
@@ -104,11 +159,16 @@ export async function runStructured<T>(
   let lastError: Error | null = null;
   let session: StationRunResult | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const prompt =
+    const runOpts: StationRunOptions =
       attempt === 0
-        ? opts.prompt
-        : `${opts.prompt}\n\nYour previous reply could not be parsed: ${lastError?.message}\nReply again with ONLY the JSON object described in your instructions.`;
-    session = await runtime.run({ ...opts, prompt });
+        ? opts
+        : {
+            ...opts,
+            system: "",
+            sessionId: session?.sessionId,
+            prompt: `Your previous reply could not be parsed: ${lastError?.message}\nReply again with ONLY the JSON object described in your instructions.`,
+          };
+    session = await runtime.run(runOpts);
     try {
       const raw = extractJson(session.text);
       const parsed = schema.safeParse(raw);

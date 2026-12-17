@@ -1,6 +1,7 @@
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import nodePath from "node:path";
-import { git, gitQuiet } from "./git.js";
+import { git, gitBuffer, gitQuiet } from "./git.js";
 import { branchName, worktreePath } from "../config/paths.js";
 import { execOk } from "../util/exec.js";
 
@@ -61,6 +62,38 @@ export function pristineWorktree(worktree: string): void {
 
 export function hasChanges(worktree: string): boolean {
   return git(["status", "--porcelain"], worktree).length > 0;
+}
+
+/**
+ * Integrity snapshot of the item's artifact: tracked changes vs HEAD plus the
+ * untracked-file list. Review seats run in this worktree; the factory compares
+ * snapshots to detect (and recover from) source contamination.
+ */
+export function worktreeSnapshot(worktree: string): string {
+  // Raw bytes: UTF-8 decoding would map distinct non-UTF-8 bytes to the same replacement char.
+  const diff = gitBuffer(["diff", "HEAD"], worktree);
+  const status = git(["status", "--porcelain"], worktree);
+  return createHash("sha256").update(diff).update("\u0000").update(status).digest("hex");
+}
+
+/**
+ * Capture the staged artifact as a binary-safe patch. Byte-exact Buffer: trimming
+ * the final newline corrupts the patch for git apply, and UTF-8 decoding corrupts
+ * non-UTF-8 content that git diff emits in text mode.
+ */
+export function capturePatch(worktree: string): Buffer {
+  return gitBuffer(["diff", "--cached", "--binary"], worktree);
+}
+
+/**
+ * Restore the worktree to exactly the saved patch (factory-owned recovery).
+ * The patch must be a full `git diff --cached --binary` against the same HEAD.
+ */
+export function restoreWorktree(worktree: string, patchFile: string): void {
+  git(["reset", "--hard", "HEAD"], worktree);
+  git(["clean", "-fd"], worktree);
+  git(["apply", "--whitespace=nowarn", patchFile], worktree);
+  git(["add", "-A"], worktree);
 }
 
 /** Stage everything and return the staged diff against HEAD (includes new files). */

@@ -97,6 +97,8 @@ export function transition(state: ItemState, outcome: StationOutcome, budget: Cy
 
     case "review":
       if (outcome === "ok") return { state: "pr", stop: false };
+      if (outcome === "inconclusive")
+        return { state: "needs_human", stop: true, reason: "Review inconclusive; evidence bar not met." };
       if (outcome === "fix") {
         if (budget.reviewCycles < budget.maxReviewCycles)
           return { state: "execute", stop: false, countCycle: "review", reason: "Review found blocking issues; fixing." };

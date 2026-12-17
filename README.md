@@ -4,7 +4,7 @@ A project-agnostic **software factory**. Give it a GitHub issue; it drives the w
 through a pipeline of AI agent stations and hands you a reviewed pull request.
 
 ```
-GitHub issue ──▶ SPEC ─▶ PLAN ─▶ [human approval] ─▶ EXECUTE ─▶ VERIFY ⇄ FIX ─▶ REVIEW ─▶ PR ─▶ [human merge]
+GitHub issue ──▶ SPEC ─▶ PLAN ─▶ [human approval] ─▶ EXECUTE ─▶ VERIFY ⇄ FIX ─▶ VERIFY-BEHAVIOR ─▶ REVIEW ─▶ PR ─▶ [human merge]
 ```
 
 The factory orchestrates [OpenCode](https://opencode.ai) agents as workers. It never
@@ -24,12 +24,25 @@ in a disposable git worktree, with a tailored system prompt and permission profi
 | **PLAN** | Turn the spec into an executable implementation plan. Posted to the issue for approval. | read-only |
 | **EXECUTE** | Implement the plan in the worktree. | edit + bash |
 | **VERIFY** | The factory runs your `typecheck`/`lint`/`build`/`test` commands and records evidence. On failure, loops back to EXECUTE (bounded). | factory-run |
-| **REVIEW** | A fresh session reviews the diff against spec + plan. Blocking findings loop back to EXECUTE. | read-only |
+| **VERIFY-BEHAVIOR** | Drives the real app via the repo's verification skill (`homonculus verify init` generates one). Opt-in; records rung-5 evidence or an honest inconclusive gap. | behavior (run, no source edits) |
+| **REVIEW** | `single`: a fresh read-only session reviews the diff (rung 2). `adversarial`: multi-model adversaries + a blast-radius pass; the factory re-runs every claimed repro against the real artifact and a judge adjudicates claimed-vs-actual (rung 4). Blocking findings loop back to EXECUTE; inconclusive escalates. | read-only / behavior |
 | **PR** | Commit, push, open a PR with spec/plan/verification/review evidence, link the issue. | forge API |
 
 Every item has a full audit trail (events, sessions, cost, command logs) and is
 **resumable** — re-run `homonculus do <issue>` after a crash, a rejection, or a
 `needs_human` escalation and it picks up where it left off.
+
+### Evidence-earned autonomy
+
+Stations emit verdicts (`verified` / `not_verified` / `inconclusive`) at a confidence
+rung: 1 said-so · 2 pointed-at-code · 3 reasoned · 4 ran-against-real-code ·
+5 reproduced-in-running-app. **Inconclusive never auto-proceeds.** In adversarial
+review, adversary findings are claims until the *factory itself* re-runs the repro
+command against the real artifact; a read-only judge (a different session/model from
+the executor) confirms only what reproduces and breaks intent. A clean review passes
+only when the blast-radius safety fact is proven by a run. Review seats run under the
+behavior profile and the factory guards worktree integrity — a seat that touches
+source is restored from a saved patch and its findings are dropped.
 
 ## Requirements
 
@@ -93,7 +106,16 @@ at the gate instead of polling), `--cwd <dir>` (target a different repo), `-v` (
   },
   "gates": { "plan": "approval" }, // "approval" | "auto"
   "verify": { "maxFixCycles": 3, "commandTimeoutMin": 20 },
-  "review": { "maxReviewCycles": 1 },
+  "review": {
+    "maxReviewCycles": 1,
+    "mode": "single",              // "single" (rung 2) | "adversarial" (run-proven, rung 4)
+    "adversaries": {
+      "count": 3,                  // seats when models is empty
+      "models": []                 // one "provider/model#variant" per seat; overrides count
+    }
+  },
+  "verification": { "required": false, "features": [] }, // behavioral verification via repo skill
+  "confidence": { "requiredRung": { "low": 4, "medium": 5, "high": 5 } },
   "model": "provider/model",       // optional default for all stations
   "stations": {                    // optional per-station model overrides
     "execute": { "model": "provider/model#variant" }
@@ -155,6 +177,17 @@ invariant: for arbitrary setup-induced dirt and execute changes, the shipped com
 contains exactly the execute changes. It was proven red on the pre-fix code and green on
 the fix. The read-only safety invariant depends on OpenCode's live permission semantics,
 so it is guarded by the runnable `smoke-permissions.ts` canary rather than a pure property.
+
+Adversarial review is covered offline end-to-end (`src/pipeline/runner.test.ts`): mock
+adversary/judge seats, but **real factory re-runs** against a real local git repo —
+confirmed-finding fix loops, the unproven-findings-dropped regression, unproven-safety
+and spec-gap escalation, contamination recovery, and total seat failure. Verdict
+aggregation invariants are locked by fast-check properties
+(`src/pipeline/review-verdict.test.ts`): inconclusive never auto-proceeds, unproven
+safety never passes, spec gaps never burn fix cycles. A restore round-trip property
+(`src/workspace/worktree-restore.prop.test.ts`) locks the contamination recovery:
+for arbitrary staged change sets (text, binary, no trailing newline), capture+restore
+reproduces the exact snapshot and file bytes.
 
 ### Behavioral verification
 

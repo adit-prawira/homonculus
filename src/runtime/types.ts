@@ -10,10 +10,12 @@ export interface StationRunOptions {
   /** Working directory for the session (the item's worktree). */
   directory: string;
   sessionTitle: string;
-  /** Station instructions, injected as the session's system prompt. */
+  /** Station instructions, injected as the session's system prompt. Empty to skip (same-session retry). */
   system: string;
   /** The task prompt. */
   prompt: string;
+  /** Continue an existing session instead of creating one (structured-output retry keeps context). */
+  sessionId?: string;
   /** Disable mutating tools (bash/edit/write/patch) for read-only stations. */
   readOnly?: boolean;
   /** Tool profile override: execute (full), read (inspection), behavior (drive app, no source edits). */

@@ -34,7 +34,10 @@ export interface StationContext {
 export interface StationResult {
   outcome: StationOutcome;
   detail?: string;
+  /** Primary session (for review: the judge). */
   session?: StationRunResult;
+  /** Additional seat sessions (adversarial review: adversaries + blast-radius). */
+  sessions?: StationRunResult[];
   /** Confidence evidence this station produced (rung + verdict + artifacts). */
   evidence?: Evidence;
 }

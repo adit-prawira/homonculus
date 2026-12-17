@@ -24,8 +24,18 @@ export {
   type EvidenceProof,
 } from "./pipeline/confidence.js";
 export { trailLog, trailPath } from "./pipeline/trail.js";
+export {
+  aggregateReview,
+  prepareFindings,
+  type FindingClaim,
+  type SeatedFinding,
+  type PreparedFinding,
+  type DroppedFinding,
+  type ReviewAggInput,
+  type ReviewAggResult,
+} from "./pipeline/review-verdict.js";
 export { discoverVerificationSkill, type VerificationSkill } from "./stations/verification-skill.js";
 export { OpenCodeRuntime } from "./runtime/opencode.js";
 export type { AgentRuntime, StationRunOptions, StationRunResult, RuntimeEvent } from "./runtime/types.js";
 export { Forge, findDecision, resolveGitHubToken } from "./forge/github.js";
-export { ensureWorktree, removeWorktree, commitAll, pushBranch } from "./workspace/worktree.js";
+export { ensureWorktree, removeWorktree, commitAll, pushBranch, worktreeSnapshot, restoreWorktree, capturePatch } from "./workspace/worktree.js";

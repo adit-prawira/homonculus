@@ -2,6 +2,7 @@ import type { Evidence } from "../pipeline/confidence.js";
 import { log } from "../util/log.js";
 import { stagedDiff } from "../workspace/worktree.js";
 import { reviewPrompt, REVIEW_SYSTEM } from "./prompts.js";
+import { adversarialReviewStation } from "./review-adversarial.js";
 import { runStructured, reviewOutputSchema } from "./structured.js";
 import {
   artifactPath,
@@ -16,6 +17,8 @@ import {
 const DIFF_LIMIT = 120_000;
 
 export async function reviewStation(ctx: StationContext): Promise<StationResult> {
+  if (ctx.config.review.mode === "adversarial") return adversarialReviewStation(ctx);
+
   const spec = readArtifact(ctx, "spec.md");
   const plan = readArtifact(ctx, "plan.md");
   if (!spec || !plan) return { outcome: "error", detail: "spec.md/plan.md artifacts missing." };
@@ -53,7 +56,7 @@ export async function reviewStation(ctx: StationContext): Promise<StationResult>
   writeArtifact(ctx, "review.md", output.review);
   writeArtifact(ctx, "review.json", JSON.stringify(output, null, 2));
 
-  // Single-agent review is rung 2 (pointed at code); Phase 2 raises it to run-proven.
+  // Single-agent review is rung 2 (pointed at code); adversarial mode raises it to run-proven.
   const evidence: Evidence = {
     rung: 2,
     verdict: output.approved ? "verified" : "not_verified",
