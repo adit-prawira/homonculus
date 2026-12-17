@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import pc from "picocolors";
 import { CONFIG_FILENAME, loadConfig } from "../config/load.js";
-import { dbPath, itemDir, repoSlug } from "../config/paths.js";
+import { dbPath, factoryHome, itemDir, repoSlug } from "../config/paths.js";
 import { Forge } from "../forge/github.js";
 import { runItem } from "../pipeline/runner.js";
 import { OpenCodeRuntime } from "../runtime/opencode.js";
@@ -187,6 +187,7 @@ export function rejectCommand(issueStr: string, opts: GlobalOpts & { reason?: st
 export function statusCommand(issueStr: string | undefined, opts: GlobalOpts): void {
   const store = new Store(dbPath());
   try {
+    log.info(`factory home: ${factoryHome()}`);
     let repo: string | undefined;
     try {
       repo = loadConfig(cwd(opts)).repo;
