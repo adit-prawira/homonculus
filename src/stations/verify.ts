@@ -1,7 +1,8 @@
 import path from "node:path";
+import type { Evidence } from "../pipeline/confidence.js";
 import { exec } from "../util/exec.js";
 import { log } from "../util/log.js";
-import { writeArtifact, type StationContext, type StationResult } from "./types.js";
+import { artifactPath, writeArtifact, type StationContext, type StationResult } from "./types.js";
 
 export interface VerifyCommandResult {
   name: string;
@@ -40,7 +41,13 @@ export async function verifyStation(ctx: StationContext): Promise<StationResult>
     };
     writeArtifact(ctx, "verify.json", JSON.stringify(report, null, 2));
     log.warn("verify: no commands configured — skipping checks");
-    return { outcome: "ok", detail: report.note };
+    const evidence: Evidence = {
+      rung: 1,
+      verdict: "inconclusive",
+      summary: report.note!,
+      artifacts: [artifactPath(ctx, "verify.json")],
+    };
+    return { outcome: "ok", detail: report.note, evidence };
   }
 
   for (const name of configured) {
@@ -72,10 +79,19 @@ export async function verifyStation(ctx: StationContext): Promise<StationResult>
   const report: VerifyReport = { passed, cycle, results };
   writeArtifact(ctx, "verify.json", JSON.stringify(report, null, 2));
 
+  const evidence: Evidence = {
+    rung: 4,
+    verdict: passed ? "verified" : "not_verified",
+    summary: passed
+      ? `${results.length} check(s) passed`
+      : `failed: ${results.filter((r) => r.exitCode !== 0).map((r) => r.name).join(", ")}`,
+    artifacts: [artifactPath(ctx, "verify.json"), ...results.map((r) => r.logFile)],
+  };
+
   if (passed) {
     log.step("verify", `all ${results.length} check(s) passed`);
-    return { outcome: "ok", detail: `${results.length} check(s) passed` };
+    return { outcome: "ok", detail: `${results.length} check(s) passed`, evidence };
   }
   const failed = results.filter((r) => r.exitCode !== 0).map((r) => r.name);
-  return { outcome: "fix", detail: `failed: ${failed.join(", ")}` };
+  return { outcome: "fix", detail: `failed: ${failed.join(", ")}`, evidence };
 }

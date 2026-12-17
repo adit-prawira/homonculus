@@ -6,6 +6,7 @@ import { dbPath, itemDir, repoSlug } from "../config/paths.js";
 import { Forge } from "../forge/github.js";
 import { runItem } from "../pipeline/runner.js";
 import { OpenCodeRuntime } from "../runtime/opencode.js";
+import { VERIFY_INIT_SYSTEM, verifyInitPrompt } from "../stations/prompts.js";
 import { Store } from "../state/store.js";
 import { log } from "../util/log.js";
 import { repoRoot } from "../workspace/git.js";
@@ -82,6 +83,31 @@ export function initCommand(opts: GlobalOpts & { force?: boolean }): void {
     log.info(`detected commands: ${Object.keys(commands).join(", ")} — review them before the first run`);
   }
   log.info(`next: label an issue '${config.intake.label}' (or pick any issue) and run: homonculus do <issue#>`);
+}
+
+export async function verifyInitCommand(opts: GlobalOpts): Promise<void> {
+  const loaded = loadConfig(cwd(opts));
+  const runtime = new OpenCodeRuntime({ serverUrl: loaded.config.runtime.serverUrl });
+  log.info(`generating verification skill for ${loaded.repo} (this drives the real app; uses model credits)`);
+  try {
+    const result = await runtime.run({
+      directory: loaded.root,
+      sessionTitle: "homonculus verify init",
+      system: VERIFY_INIT_SYSTEM,
+      prompt: verifyInitPrompt(loaded.repo),
+      profile: "execute",
+      timeoutMs: loaded.config.runtime.stationTimeoutMin * 60_000,
+      onEvent: (e) => {
+        if (e.kind === "tool" && e.status === "running") log.debug(`${e.tool ?? "tool"}: ${e.title ?? ""}`);
+      },
+    });
+    console.log("");
+    log.ok("verification skill generation finished");
+    console.log(result.text);
+    log.info(`next: set verification.required=true in homonculus.json to make behavioral proof a gate`);
+  } finally {
+    await runtime.close();
+  }
 }
 
 export async function doCommand(

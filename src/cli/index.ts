@@ -8,6 +8,7 @@ import {
   logsCommand,
   rejectCommand,
   statusCommand,
+  verifyInitCommand,
   type GlobalOpts,
 } from "./commands.js";
 
@@ -44,6 +45,14 @@ program
   .option("--force", "overwrite existing config")
   .action(wrap(function (this: Command) {
     initCommand(globals(this));
+  }));
+
+const verify = program.command("verify").description("behavioral verification tooling");
+verify
+  .command("init")
+  .description("generate a per-repo verification skill that drives the real app (uses model credits)")
+  .action(wrap(function (this: Command) {
+    return verifyInitCommand(globals(this));
   }));
 
 program

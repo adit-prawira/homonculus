@@ -34,6 +34,25 @@ const READ_ONLY_PERMISSIONS: Permission[] = [
   rule("webfetch", "allow"),
 ];
 
+/** Behavioral verification: drive the app (bash) and inspect, but never edit source. */
+const BEHAVIOR_PERMISSIONS: Permission[] = [
+  rule("*", "deny"),
+  rule("bash", "allow"),
+  rule("read", "allow"),
+  rule("glob", "allow"),
+  rule("grep", "allow"),
+  rule("list", "allow"),
+  rule("webfetch", "allow"),
+  rule("external_directory", "allow"),
+];
+
+function permissionsFor(opts: StationRunOptions): Permission[] {
+  const profile = opts.profile ?? (opts.readOnly ? "read" : "execute");
+  if (profile === "read") return READ_ONLY_PERMISSIONS;
+  if (profile === "behavior") return BEHAVIOR_PERMISSIONS;
+  return EXECUTE_PERMISSIONS;
+}
+
 export interface OpenCodeRuntimeOptions {
   /** Connect to an explicit server URL instead of the local background service. */
   serverUrl?: string;
@@ -106,7 +125,7 @@ export class OpenCodeRuntime implements AgentRuntime {
     const session = await client.session.create({
       title: opts.sessionTitle,
       location: { directory: opts.directory },
-      permissions: opts.readOnly ? READ_ONLY_PERMISSIONS : EXECUTE_PERMISSIONS,
+      permissions: permissionsFor(opts),
       ...(model ? { model: { providerID: model.providerID, id: model.modelID, ...(model.variant ? { variant: model.variant } : {}) } } : {}),
     });
     const sessionId = session.id;

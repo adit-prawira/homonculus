@@ -27,7 +27,7 @@ interface Harness {
 
 let prevHome: string | undefined;
 
-function harness(configOver: Record<string, unknown> = {}): Harness {
+function harness(configOver: Record<string, unknown> = {}, withVerificationSkill = false): Harness {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "homonculus-e2e-"));
   const origin = path.join(base, "origin.git");
   const root = path.join(base, "repo");
@@ -40,6 +40,12 @@ function harness(configOver: Record<string, unknown> = {}): Harness {
   sh(`git config user.email factory@test.local`, root);
   sh(`git config user.name Factory`, root);
   fs.writeFileSync(path.join(root, "README.md"), "# target\n");
+  if (withVerificationSkill) {
+    const skillDir = path.join(root, ".opencode", "skills", "verify-test");
+    fs.mkdirSync(path.join(skillDir, "features"), { recursive: true });
+    fs.writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: verify-test\n---\n# Verify test\nLaunch: echo ready\nDrive: echo demo\n");
+    fs.writeFileSync(path.join(skillDir, "features", "demo.md"), "# demo\n## Driving it\necho demo\n");
+  }
   sh(`git add -A && git commit -m init && git branch -M main && git push origin main`, root);
 
   const config = parseConfig({
@@ -83,6 +89,14 @@ function mockRuntime(opts: { executeWrites?: boolean } = {}): AgentRuntime {
         out = { summary: "wrote output.txt", changes: ["output.txt"] };
       } else if (station === "review") {
         out = { approved: true, blocking: [], notes: [], review: "looks good" };
+      } else if (station === "verify_behavior") {
+        out = {
+          verdict: "verified",
+          summary: "drove the app",
+          featuresDriven: ["demo"],
+          evidence: [{ feature: "demo", action: "ran it", observed: "expected output", artifact: "behavior-proof.txt" }],
+          proof: { command: "echo demo", output: "ok" },
+        };
       } else {
         out = {};
       }
@@ -229,5 +243,43 @@ describe("factory end-to-end (local git, mock runtime/forge)", () => {
     // The tracked README.md is back to its committed content in the worktree.
     const readme = fs.readFileSync(path.join(item.worktree!, "README.md"), "utf8");
     expect(readme).not.toContain("setup-noise");
+  });
+
+  it("behavioral verification with a skill records rung-5 evidence and a decision trail", async () => {
+    const h = harness({}, true);
+    active = h;
+    const forge = mockForge();
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
+      1,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("done");
+    const evidence = h.store.evidence("acme/widget", 1);
+    const behavior = evidence.find((e) => e.station === "verify_behavior");
+    expect(behavior?.rung).toBe(5);
+    expect(behavior?.verdict).toBe("verified");
+    const staticVerify = evidence.find((e) => e.station === "verify");
+    expect(staticVerify?.rung).toBe(4);
+    const artDir = path.join(h.home, "items", "acme-widget", "1");
+    expect(fs.existsSync(path.join(artDir, "behavior.json"))).toBe(true);
+    const trail = fs.readFileSync(path.join(artDir, "decisions.tsv"), "utf8");
+    expect(trail).toContain("verify_behavior");
+    expect(trail.split("\n")[0]).toBe("ts\tphase\tdecision\twhy\tevidence\tresult");
+  });
+
+  it("required behavioral verification without a skill escalates to needs_human", async () => {
+    const h = harness({ verification: { required: true } });
+    active = h;
+    const forge = mockForge();
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
+      1,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("needs_human");
+    expect(forge.prs).toHaveLength(0);
+    const behavior = h.store.evidence("acme/widget", 1).find((e) => e.station === "verify_behavior");
+    expect(behavior?.verdict).toBe("inconclusive");
   });
 });

@@ -15,7 +15,8 @@ describe("pipeline state machine", () => {
     expect(transition("spec", "ok", budget()).state).toBe("plan");
     expect(transition("plan", "ok", budget()).state).toBe("execute");
     expect(transition("execute", "ok", budget()).state).toBe("verify");
-    expect(transition("verify", "ok", budget()).state).toBe("review");
+    expect(transition("verify", "ok", budget()).state).toBe("verify_behavior");
+    expect(transition("verify_behavior", "ok", budget()).state).toBe("review");
     expect(transition("review", "ok", budget()).state).toBe("pr");
     const end = transition("pr", "ok", budget());
     expect(end.state).toBe("done");
@@ -43,6 +44,16 @@ describe("pipeline state machine", () => {
     const t = transition("verify", "fix", budget({ fixCycles: 3, maxFixCycles: 3 }));
     expect(t.state).toBe("needs_human");
     expect(t.stop).toBe(true);
+  });
+
+  it("behavioral verify: ok proceeds, fix loops, required-inconclusive escalates", () => {
+    expect(transition("verify_behavior", "ok", budget()).state).toBe("review");
+    const fix = transition("verify_behavior", "fix", budget({ fixCycles: 0 }));
+    expect(fix.state).toBe("execute");
+    expect(fix.countCycle).toBe("fix");
+    const inc = transition("verify_behavior", "inconclusive", budget());
+    expect(inc.state).toBe("needs_human");
+    expect(inc.stop).toBe(true);
   });
 
   it("loops blocking review back once, then ships with findings", () => {

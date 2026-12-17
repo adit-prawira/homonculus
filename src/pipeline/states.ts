@@ -5,6 +5,7 @@ export const ITEM_STATES = [
   "awaiting_approval",
   "execute",
   "verify",
+  "verify_behavior",
   "review",
   "pr",
   "done",
@@ -26,6 +27,7 @@ export type StationOutcome =
   | "rejected" // human rejected the plan
   | "blocked" // spec has open questions only a human can answer
   | "fix" // verify/review found problems; loop back to execute
+  | "inconclusive" // behavioral verification lacks evidence and is required
   | "error"; // station crashed
 
 export interface CycleBudget {
@@ -74,13 +76,24 @@ export function transition(state: ItemState, outcome: StationOutcome, budget: Cy
       return { state: "failed", stop: true, reason: "Execute station errored." };
 
     case "verify":
-      if (outcome === "ok") return { state: "review", stop: false };
+      if (outcome === "ok") return { state: "verify_behavior", stop: false };
       if (outcome === "fix") {
         if (budget.fixCycles < budget.maxFixCycles)
           return { state: "execute", stop: false, countCycle: "fix", reason: "Verification failed; fixing." };
         return { state: "needs_human", stop: true, reason: "Verification failed; fix budget exhausted." };
       }
       return { state: "failed", stop: true, reason: "Verify station errored." };
+
+    case "verify_behavior":
+      if (outcome === "ok") return { state: "review", stop: false };
+      if (outcome === "fix") {
+        if (budget.fixCycles < budget.maxFixCycles)
+          return { state: "execute", stop: false, countCycle: "fix", reason: "Behavioral verification failed; fixing." };
+        return { state: "needs_human", stop: true, reason: "Behavioral verification failed; fix budget exhausted." };
+      }
+      if (outcome === "inconclusive")
+        return { state: "needs_human", stop: true, reason: "Behavioral verification inconclusive and required." };
+      return { state: "failed", stop: true, reason: "Behavioral verify station errored." };
 
     case "review":
       if (outcome === "ok") return { state: "pr", stop: false };

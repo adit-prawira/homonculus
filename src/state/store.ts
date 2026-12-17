@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import type { ItemState } from "../pipeline/states.js";
+import type { Evidence } from "../pipeline/confidence.js";
 
 export interface ItemRow {
   repo: string;
@@ -43,6 +44,18 @@ export interface SessionRow {
   cost: number;
   tokensIn: number;
   tokensOut: number;
+  at: string;
+}
+
+export interface EvidenceRow {
+  id: number;
+  repo: string;
+  issue: number;
+  station: string;
+  rung: number;
+  verdict: string;
+  summary: string;
+  artifacts: string[];
   at: string;
 }
 
@@ -131,6 +144,18 @@ CREATE TABLE IF NOT EXISTS sessions (
   tokens_out INTEGER NOT NULL DEFAULT 0,
   at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS evidence (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  repo TEXT NOT NULL,
+  issue INTEGER NOT NULL,
+  station TEXT NOT NULL,
+  rung INTEGER NOT NULL,
+  verdict TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  artifacts TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS evidence_item ON evidence (repo, issue, id);
 `;
 
 export type ItemPatch = Partial<
@@ -286,6 +311,32 @@ export class Store {
       tokensIn: r.tokens_in,
       tokensOut: r.tokens_out,
       at: r.at,
+    }));
+  }
+
+  recordEvidence(repo: string, issue: number, station: string, evidence: Evidence): void {
+    this.db
+      .prepare(
+        `INSERT INTO evidence (repo, issue, station, rung, verdict, summary, artifacts, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        repo, issue, station, evidence.rung, evidence.verdict, evidence.summary,
+        JSON.stringify(evidence.artifacts), new Date().toISOString(),
+      );
+  }
+
+  evidence(repo: string, issue: number): EvidenceRow[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM evidence WHERE repo = ? AND issue = ? ORDER BY id`)
+      .all(repo, issue) as {
+      id: number; repo: string; issue: number; station: string; rung: number;
+      verdict: string; summary: string; artifacts: string; at: string;
+    }[];
+    return rows.map((r) => ({
+      id: r.id, repo: r.repo, issue: r.issue, station: r.station, rung: r.rung,
+      verdict: r.verdict, summary: r.summary,
+      artifacts: JSON.parse(r.artifacts) as string[], at: r.at,
     }));
   }
 

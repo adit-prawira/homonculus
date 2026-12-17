@@ -12,6 +12,19 @@ export {
   type Transition,
 } from "./pipeline/states.js";
 export { runItem, type RunnerDeps, type RunnerOptions } from "./pipeline/runner.js";
+export {
+  assessVerdict,
+  isVerified,
+  rungLabel,
+  RUNGS,
+  RUNG_LABELS,
+  type Verdict,
+  type Rung,
+  type Evidence,
+  type EvidenceProof,
+} from "./pipeline/confidence.js";
+export { trailLog, trailPath } from "./pipeline/trail.js";
+export { discoverVerificationSkill, type VerificationSkill } from "./stations/verification-skill.js";
 export { OpenCodeRuntime } from "./runtime/opencode.js";
 export type { AgentRuntime, StationRunOptions, StationRunResult, RuntimeEvent } from "./runtime/types.js";
 export { Forge, findDecision, resolveGitHubToken } from "./forge/github.js";

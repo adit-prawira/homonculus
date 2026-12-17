@@ -32,6 +32,24 @@ export const reviewOutputSchema = z.object({
 });
 export type ReviewOutput = z.infer<typeof reviewOutputSchema>;
 
+export const behaviorOutputSchema = z.object({
+  verdict: z.enum(["verified", "not_verified", "inconclusive"]),
+  summary: z.string(),
+  featuresDriven: z.array(z.string()).default([]),
+  evidence: z
+    .array(
+      z.object({
+        feature: z.string(),
+        action: z.string(),
+        observed: z.string(),
+        artifact: z.string().optional(),
+      }),
+    )
+    .default([]),
+  proof: z.object({ command: z.string(), output: z.string() }).optional(),
+});
+export type BehaviorOutput = z.infer<typeof behaviorOutputSchema>;
+
 export class StructuredOutputError extends Error {
   constructor(message: string, public rawText: string) {
     super(message);

@@ -10,18 +10,21 @@ import { reviewStation } from "../stations/review.js";
 import { specStation } from "../stations/spec.js";
 import type { StationContext, StationResult } from "../stations/types.js";
 import { verifyStation } from "../stations/verify.js";
+import { verifyBehaviorStation } from "../stations/verify-behavior.js";
 import type { AgentRuntime } from "../runtime/types.js";
 import type { ItemPatch, ItemRow, Store } from "../state/store.js";
 import { exec } from "../util/exec.js";
 import { log } from "../util/log.js";
 import { ensureWorktree, pristineWorktree } from "../workspace/worktree.js";
 import { PAUSED_STATES, TERMINAL_STATES, transition, type ItemState } from "./states.js";
+import { trailLog, trailPath } from "./trail.js";
 
 const STATION_MAP: Partial<Record<ItemState, (ctx: StationContext) => Promise<StationResult>>> = {
   spec: specStation,
   plan: planStation,
   execute: executeStation,
   verify: verifyStation,
+  verify_behavior: verifyBehaviorStation,
   review: reviewStation,
   pr: prStation,
 };
@@ -211,6 +214,17 @@ export async function runItem(deps: RunnerDeps, issue: number, opts: RunnerOptio
       );
     }
     store.addEvent(repo, issue, "station_end", state, { outcome: result.outcome, detail: result.detail });
+    if (result.evidence) {
+      store.recordEvidence(repo, issue, state, result.evidence);
+    }
+    trailLog(
+      artifacts,
+      state,
+      `${state} station ran`,
+      result.detail ?? result.outcome,
+      result.evidence?.artifacts[0] ?? trailPath(artifacts),
+      result.evidence ? `${result.evidence.verdict} (rung ${result.evidence.rung})` : result.outcome,
+    );
 
     const t = transition(state, result.outcome, budget);
     const patch: ItemPatch = { state: t.state };

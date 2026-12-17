@@ -44,6 +44,19 @@ describe("Store", () => {
     store.close();
   });
 
+  it("records evidence round-trip", () => {
+    const store = tempStore();
+    store.ensureItem("o/r", 1, "t");
+    store.recordEvidence("o/r", 1, "verify", { rung: 4, verdict: "verified", summary: "ok", artifacts: ["a.log", "b.log"] });
+    store.recordEvidence("o/r", 1, "verify_behavior", { rung: 5, verdict: "inconclusive", summary: "no skill", artifacts: [] });
+    const ev = store.evidence("o/r", 1);
+    expect(ev).toHaveLength(2);
+    expect(ev[0]?.rung).toBe(4);
+    expect(ev[0]?.artifacts).toEqual(["a.log", "b.log"]);
+    expect(ev[1]?.verdict).toBe("inconclusive");
+    store.close();
+  });
+
   it("survives reopen (persistence)", () => {
     const store = tempStore();
     store.ensureItem("o/r", 3, "persisted");

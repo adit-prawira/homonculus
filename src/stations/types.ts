@@ -3,6 +3,7 @@ import path from "node:path";
 import type { HomonculusConfig } from "../config/schema.js";
 import type { Forge } from "../forge/github.js";
 import type { StationOutcome } from "../pipeline/states.js";
+import type { Evidence } from "../pipeline/confidence.js";
 import type { AgentRuntime, RuntimeEvent, StationRunResult } from "../runtime/types.js";
 import type { ItemRow, Store } from "../state/store.js";
 
@@ -34,6 +35,8 @@ export interface StationResult {
   outcome: StationOutcome;
   detail?: string;
   session?: StationRunResult;
+  /** Confidence evidence this station produced (rung + verdict + artifacts). */
+  evidence?: Evidence;
 }
 
 export function artifactPath(ctx: StationContext, name: string): string {
@@ -62,7 +65,10 @@ export function readArtifactJson<T>(ctx: StationContext, name: string): T | null
   }
 }
 
-export function stationModel(ctx: StationContext, station: "spec" | "plan" | "execute" | "review"): string | undefined {
+export function stationModel(
+  ctx: StationContext,
+  station: "spec" | "plan" | "execute" | "verify_behavior" | "review",
+): string | undefined {
   return ctx.config.stations[station]?.model ?? ctx.config.model;
 }
 

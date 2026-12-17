@@ -1,8 +1,10 @@
+import type { Evidence } from "../pipeline/confidence.js";
 import { log } from "../util/log.js";
 import { stagedDiff } from "../workspace/worktree.js";
 import { reviewPrompt, REVIEW_SYSTEM } from "./prompts.js";
 import { runStructured, reviewOutputSchema } from "./structured.js";
 import {
+  artifactPath,
   readArtifact,
   stationModel,
   stationTimeoutMs,
@@ -51,10 +53,18 @@ export async function reviewStation(ctx: StationContext): Promise<StationResult>
   writeArtifact(ctx, "review.md", output.review);
   writeArtifact(ctx, "review.json", JSON.stringify(output, null, 2));
 
+  // Single-agent review is rung 2 (pointed at code); Phase 2 raises it to run-proven.
+  const evidence: Evidence = {
+    rung: 2,
+    verdict: output.approved ? "verified" : "not_verified",
+    summary: output.approved ? `approved (${output.notes.length} note(s))` : `${output.blocking.length} blocking issue(s)`,
+    artifacts: [artifactPath(ctx, "review.json"), artifactPath(ctx, "review.md"), artifactPath(ctx, "changes.diff")],
+  };
+
   if (output.approved) {
     log.step("review", `approved (${output.notes.length} note(s))`);
-    return { outcome: "ok", detail: "approved", session };
+    return { outcome: "ok", detail: "approved", session, evidence };
   }
   log.step("review", `${output.blocking.length} blocking issue(s)`);
-  return { outcome: "fix", detail: output.blocking.join("; "), session };
+  return { outcome: "fix", detail: output.blocking.join("; "), session, evidence };
 }

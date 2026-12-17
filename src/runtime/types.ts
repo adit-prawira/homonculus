@@ -16,6 +16,8 @@ export interface StationRunOptions {
   prompt: string;
   /** Disable mutating tools (bash/edit/write/patch) for read-only stations. */
   readOnly?: boolean;
+  /** Tool profile override: execute (full), read (inspection), behavior (drive app, no source edits). */
+  profile?: "execute" | "read" | "behavior";
   /** "provider/model"; omit for the runtime default. */
   model?: string;
   timeoutMs?: number;

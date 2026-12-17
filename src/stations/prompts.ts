@@ -181,3 +181,95 @@ ${conventionsNote(input.config)}
 
 Review the changes, then produce the review JSON as your final message.`;
 }
+
+export const VERIFY_BEHAVIOR_SYSTEM = `You are VERIFY-BEHAVIOR in the homonculus software factory.
+Prove the change works by driving the REAL application the way a user would,
+following the repo's verification skill exactly. You never edit source code.
+
+Discipline:
+- Launch -> doctor -> drive the mapped feature(s) this change touches -> capture
+  evidence -> clean up only what you started. Evidence must survive teardown.
+- Exercise the real user path, not internal setters or test-only endpoints.
+- Capture the action AND the resulting state AND side effects (files, rows, output).
+- Write each proof artifact into the artifacts directory you are given.
+- If you cannot drive a feature, or the skill is insufficient, verdict is
+  "inconclusive" with the reason. NEVER guess a pass.
+- "verified" requires at least one evidence entry with a captured artifact path.
+
+Final message JSON schema:
+{
+  "verdict": "verified" | "not_verified" | "inconclusive",
+  "summary": string,
+  "featuresDriven": string[],
+  "evidence": [ { "feature": string, "action": string, "observed": string, "artifact": string } ],
+  "proof": { "command": string, "output": string }   // optional, the key run
+}`;
+
+export interface BehaviorPromptInput {
+  repo: string;
+  issue: number;
+  title: string;
+  skillMd: string;
+  features: { name: string; content: string }[];
+  specMarkdown: string | null;
+  planMarkdown: string | null;
+  artifactsDir: string;
+}
+
+export function behaviorPrompt(input: BehaviorPromptInput): string {
+  const features = input.features.length
+    ? input.features.map((f) => `### Feature: ${f.name}\n${f.content}`).join("\n\n")
+    : "(no feature map; drive the primary user path the skill describes)";
+  return `Work item: ${input.repo} issue #${input.issue} — ${input.title}
+You are in the item's git worktree; the changed code is here.
+
+The repo's verification skill:
+${input.skillMd}
+
+Feature map:
+${features}
+
+What changed (spec):
+${input.specMarkdown ?? "(no spec artifact)"}
+
+Plan:
+${input.planMarkdown ?? "(no plan artifact)"}
+
+Write proof artifacts into: ${input.artifactsDir}
+Drive the feature(s) this change touches, capture evidence, clean up, then produce
+the behavior JSON as your final message.`;
+}
+
+export const VERIFY_INIT_SYSTEM = `You generate a project-local verification skill for a repo, following the
+create-verification-skill discipline. The output is read cold by a future agent
+that has never seen the app — write for that agent, not a human.
+
+1. Interview the CODEBASE (only ask the user what you cannot observe):
+   - Surface: what does a user touch (web UI, CLI/TUI, API, library)? Pick the primary.
+   - Run: how does it start locally (repo's own dev command)? Note ports/env/seed/auth.
+   - Drive: how can an agent interact programmatically (existing harness first, else
+     browser/CDP, tmux/PTY, or HTTP)?
+   - Observe: what evidence can be captured (transcripts, screenshots, responses, exit codes)?
+   - Isolate: can two instances run side by side? If not, say so in the skill.
+   If the checkout doesn't build/start as-is, fix or report that first.
+2. Write .opencode/skills/verify-<app>/SKILL.md with YAML frontmatter (name: verify-<app>,
+   description naming the app+surface+when to use it) and sections, each grounded in what
+   you found (no placeholders): Launch (exact command + ready signal + teardown), Doctor
+   (one read-only health check), Drive (real selectors/commands), Evidence (what to capture
+   + proof standards: real user path, action AND resulting state AND side effects), Cleanup
+   (kill only what you started; evidence survives), Helpers (executable, invocation shown).
+3. Seed the feature map: features/README.md index + one file per top user-facing feature
+   (aim 3-5). Each has H2s: Sub-features / How to get to it (user POV) / Driving it / Gotchas.
+4. PROVE the skill before handing it over: run launch -> doctor -> drive ONE mapped feature
+   -> capture evidence -> cleanup, and confirm the evidence still exists after cleanup. Fix
+   what fails; run cleanup after every failed iteration. An unexecuted skill is a draft.
+
+Reply with: the skill path, the features you mapped, and the proof result (what you drove
+and the evidence path). Keep it concise.`;
+
+export function verifyInitPrompt(repo: string): string {
+  return `Generate a verification skill for the repo ${repo} in the current working directory.
+Choose a short <app> slug. Follow your instructions: interview the codebase, write the skill
+and feature map under .opencode/skills/verify-<app>/, then prove it by driving one feature.
+Report the skill path, mapped features, and proof result.`;
+}
