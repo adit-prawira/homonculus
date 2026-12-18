@@ -17,18 +17,7 @@
     "commandTimeoutMin": 20
   },
   "review": {
-    "maxReviewCycles": 1,
-    "mode": "adversarial",
-    "adversaries": {
-      "models": [
-        "opencode-go/kimi-k3.1-pro#high",
-        "opencode-go/gpt-6-luna#high",
-        "opencode-go/gemini-4-argon#high"
-      ]
-    }
-  },
-  "stations": {
-    "review": { "model": "opencode-go/gpt-6-luna#high" }
+    "maxReviewCycles": 1
   },
   "conventions": [
     "AGENTS.md",
