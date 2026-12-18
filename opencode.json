@@ -1,0 +1,12 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "permissions": [
+    { "action": "shell", "resource": "git push*main*", "effect": "deny" },
+    { "action": "shell", "resource": "git push*--all*", "effect": "deny" },
+    { "action": "shell", "resource": "git push*--mirror*", "effect": "deny" },
+    { "action": "shell", "resource": "gh*pr merge*", "effect": "deny" },
+    { "action": "shell", "resource": "gh api*merge*", "effect": "deny" },
+    { "action": "shell", "resource": "gh*rulesets*", "effect": "deny" },
+    { "action": "shell", "resource": "gh*protection*", "effect": "deny" }
+  ]
+}

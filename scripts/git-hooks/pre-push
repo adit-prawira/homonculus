@@ -1,0 +1,9 @@
+#!/bin/sh
+# Repo policy: only the owner pushes to main. Owner override: ALLOW_MAIN_PUSH=1.
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ] && [ "$ALLOW_MAIN_PUSH" != "1" ]; then
+    echo "pre-push: pushes to main are reserved for the repo owner." >&2
+    exit 1
+  fi
+done
+exit 0

@@ -7,7 +7,7 @@
     "test": "npm run test",
     "typecheck": "npm run typecheck",
     "build": "npm run build",
-    "setup": "npm install"
+    "setup": "npm install && git config core.hooksPath scripts/git-hooks"
   },
   "gates": {
     "plan": "approval"
