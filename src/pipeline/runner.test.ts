@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parseConfig } from "../config/schema.js";
 import type { LoadedConfig } from "../config/load.js";
 import type { Forge, IssueComment } from "../forge/github.js";
+import { STATUS_MARKER } from "../forge/github.js";
 import { runItem } from "./runner.js";
 import type { AgentRuntime, StationRunOptions, StationRunResult } from "../runtime/types.js";
 import { Store } from "../state/store.js";
@@ -179,6 +180,8 @@ describe("factory end-to-end (local git, mock runtime/forge)", () => {
     expect(paused.state).toBe("awaiting_approval");
     expect(paused.planCommentId).not.toBeNull();
     expect(forge.prs).toHaveLength(0);
+    // An intentional --no-wait pause is not an escalation.
+    expect(forge.comments.some((c) => c.body.includes("needs human attention"))).toBe(false);
 
     // Human approves locally; re-run continues to done.
     h.store.patchItem("acme/widget", 3, { planApproved: true });
@@ -281,6 +284,196 @@ describe("factory end-to-end (local git, mock runtime/forge)", () => {
     expect(forge.prs).toHaveLength(0);
     const behavior = h.store.evidence("acme/widget", 1).find((e) => e.station === "verify_behavior");
     expect(behavior?.verdict).toBe("inconclusive");
+  });
+});
+
+describe("approval gate precedence (latest comment > stored flag, auto-approve beats all)", () => {
+  it("approve then newer reject, both before the gate acts, cancels the item", async () => {
+    const h = harness();
+    active = h;
+    const forge = mockForge();
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 31, { wait: false });
+    expect(paused.state).toBe("awaiting_approval");
+    forge.comments.push({ id: paused.planCommentId! + 1, body: "/homonculus approve", author: "human", createdAt: new Date().toISOString() });
+    forge.comments.push({ id: paused.planCommentId! + 2, body: "/homonculus reject changed my mind", author: "human", createdAt: new Date().toISOString() });
+    const resumed = await runItem(deps, 31, { wait: false });
+    expect(resumed.state).toBe("cancelled");
+    expect(forge.prs).toHaveLength(0);
+  });
+
+  it("reject then newer approve while still awaiting_approval proceeds (latest-wins, not revival)", async () => {
+    const h = harness();
+    active = h;
+    const forge = mockForge();
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 32, { wait: false });
+    expect(paused.state).toBe("awaiting_approval");
+    forge.comments.push({ id: paused.planCommentId! + 1, body: "/homonculus reject too broad", author: "human", createdAt: new Date().toISOString() });
+    forge.comments.push({ id: paused.planCommentId! + 2, body: "/homonculus approve narrowed scope", author: "human", createdAt: new Date().toISOString() });
+    const resumed = await runItem(deps, 32, { wait: false });
+    expect(resumed.state).toBe("done");
+    expect(forge.prs).toHaveLength(1);
+  });
+
+  it("a newer reject comment retracts a stored local approval at the gate", async () => {
+    const h = harness();
+    active = h;
+    const forge = mockForge();
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 33, { wait: false });
+    h.store.patchItem("acme/widget", 33, { planApproved: true });
+    forge.comments.push({ id: paused.planCommentId! + 1, body: "/homonculus reject on second thought", author: "human", createdAt: new Date().toISOString() });
+    const resumed = await runItem(deps, 33, { wait: false });
+    expect(resumed.state).toBe("cancelled");
+    expect(forge.prs).toHaveLength(0);
+  });
+
+  it("stored local approval plus a newer approve comment still ships", async () => {
+    const h = harness();
+    active = h;
+    const forge = mockForge();
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 34, { wait: false });
+    h.store.patchItem("acme/widget", 34, { planApproved: true });
+    forge.comments.push({ id: paused.planCommentId! + 1, body: "/homonculus approve", author: "human", createdAt: new Date().toISOString() });
+    const resumed = await runItem(deps, 34, { wait: false });
+    expect(resumed.state).toBe("done");
+    expect(forge.prs).toHaveLength(1);
+  });
+
+  it("--auto-approve beats a reject comment at the gate", async () => {
+    const h = harness();
+    active = h;
+    const forge = mockForge();
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 35, { wait: false });
+    forge.comments.push({ id: paused.planCommentId! + 1, body: "/homonculus reject no", author: "human", createdAt: new Date().toISOString() });
+    const resumed = await runItem(deps, 35, { autoApprove: true, wait: false });
+    expect(resumed.state).toBe("done");
+    expect(forge.prs).toHaveLength(1);
+  });
+
+  it("a cancelled item is never revived by a later approve comment", async () => {
+    const h = harness();
+    active = h;
+    const forge = mockForge();
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 36, { wait: false });
+    forge.comments.push({ id: paused.planCommentId! + 1, body: "/homonculus reject too broad", author: "human", createdAt: new Date().toISOString() });
+    const cancelled = await runItem(deps, 36, { wait: false });
+    expect(cancelled.state).toBe("cancelled");
+    const sessionsBefore = h.store.sessions("acme/widget", 36).length;
+    const commentsBefore = forge.comments.length;
+    forge.comments.push({ id: paused.planCommentId! + 3, body: "/homonculus approve actually go ahead", author: "human", createdAt: new Date().toISOString() });
+    const rerun = await runItem(deps, 36, { wait: false });
+    expect(rerun.state).toBe("cancelled");
+    expect(forge.prs).toHaveLength(0);
+    expect(h.store.sessions("acme/widget", 36)).toHaveLength(sessionsBefore);
+    expect(forge.comments).toHaveLength(commentsBefore + 1); // only the human comment, no factory activity
+  });
+});
+
+describe("iteration budget exhaustion escalates", () => {
+  it("mid-flight exhaustion lands in needs_human with an escalation comment, never a silent stop", async () => {
+    const h = harness();
+    active = h;
+    const forge = mockForge();
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
+      41,
+      { autoApprove: true, wait: false, maxIterations: 2 },
+    );
+    expect(item.state).toBe("needs_human");
+    expect(item.error).toMatch(/Iteration budget exhausted \(2 iterations\) while in state 'plan'/);
+    expect(forge.comments.some((c) => c.body.includes(STATUS_MARKER) && c.body.includes("needs human attention"))).toBe(true);
+    expect(forge.prs).toHaveLength(0);
+  });
+
+  it("exhaustion while polling at the gate escalates instead of stopping silently", async () => {
+    const h = harness();
+    active = h;
+    const forge = mockForge();
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 42, { wait: false });
+    expect(paused.state).toBe("awaiting_approval");
+    const item = await runItem(deps, 42, { wait: true, maxIterations: 2, pollIntervalSec: 0.001 });
+    expect(item.state).toBe("needs_human");
+    expect(item.error).toMatch(/Iteration budget exhausted \(2 iterations\) while in state 'awaiting_approval'/);
+    expect(forge.comments.some((c) => c.body.includes(STATUS_MARKER) && c.body.includes("needs human attention"))).toBe(true);
+    expect(forge.prs).toHaveLength(0);
+  });
+
+  it("an intentional --no-wait pause under a small cap does not escalate", async () => {
+    const h = harness();
+    active = h;
+    const forge = mockForge();
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
+      43,
+      { wait: false, maxIterations: 3 },
+    );
+    expect(item.state).toBe("awaiting_approval");
+    expect(forge.comments.some((c) => c.body.includes("needs human attention"))).toBe(false);
+    expect(forge.prs).toHaveLength(0);
+  });
+
+  it("resumes from the next state when exhaustion happens before the first station", async () => {
+    const h = harness();
+    active = h;
+    const forge = mockForge();
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const exhausted = await runItem(deps, 44, { autoApprove: true, wait: false, maxIterations: 1 });
+    expect(exhausted.state).toBe("needs_human");
+    expect(exhausted.lastStation).toBe("spec");
+
+    const resumed = await runItem(deps, 44, { autoApprove: true, wait: false });
+    expect(resumed.state).toBe("done");
+    expect(h.store.sessions("acme/widget", 44).some((session) => session.station === "spec")).toBe(true);
+    expect(forge.prs).toHaveLength(1);
+  });
+
+  it("resumes at execute after gate approval exhaustion without regenerating the approved plan", async () => {
+    const h = harness();
+    active = h;
+    const forge = mockForge();
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 45, { wait: false });
+    forge.comments.push({
+      id: paused.planCommentId! + 1,
+      body: "/homonculus approve",
+      author: "human",
+      createdAt: new Date().toISOString(),
+    });
+
+    const exhausted = await runItem(deps, 45, { wait: false, maxIterations: 1 });
+    expect(exhausted.state).toBe("needs_human");
+    expect(exhausted.lastStation).toBe("execute");
+    const plansBeforeResume = h.store.sessions("acme/widget", 45).filter((session) => session.station === "plan").length;
+
+    const resumed = await runItem(deps, 45, { wait: false });
+    expect(resumed.state).toBe("done");
+    expect(h.store.sessions("acme/widget", 45).filter((session) => session.station === "plan")).toHaveLength(plansBeforeResume);
+    expect(forge.prs).toHaveLength(1);
+  });
+
+  it("resumes the execute fix transition instead of skipping to review", async () => {
+    const h = adversarialHarness();
+    active = h;
+    const forge = mockForge();
+    const runtime = adversarialMockRuntime();
+    const deps = { store: h.store, runtime, forge, loaded: h.loaded };
+
+    const exhausted = await runItem(deps, 46, { autoApprove: true, wait: false, maxIterations: 7 });
+    expect(exhausted.state).toBe("needs_human");
+    expect(exhausted.lastStation).toBe("execute");
+    expect(exhausted.reviewCycles).toBe(1);
+
+    const resumed = await runItem(deps, 46, { autoApprove: true, wait: false });
+    expect(resumed.state).toBe("done");
+    expect(h.store.sessions("acme/widget", 46).filter((session) => session.station === "execute")).toHaveLength(2);
+    expect(contentOf(resumed.worktree!)).toBe("hello");
+    expect(forge.prs).toHaveLength(1);
   });
 });
 

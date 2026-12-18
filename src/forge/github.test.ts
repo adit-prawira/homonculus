@@ -39,6 +39,58 @@ describe("findDecision", () => {
   });
 });
 
+describe("findDecision latest-wins", () => {
+  it("a later approve supersedes an earlier reject", () => {
+    const comments = [
+      comment(11, "/homonculus reject too broad"),
+      comment(12, "/homonculus approve narrowed scope"),
+    ];
+    const d = findDecision(comments, 10);
+    expect(d).toEqual({ decision: "approved", reason: "narrowed scope", commentId: 12 });
+  });
+
+  it("a later reject supersedes an earlier approve", () => {
+    const comments = [
+      comment(11, "/homonculus approve"),
+      comment(12, "/homonculus reject changed my mind"),
+    ];
+    const d = findDecision(comments, 10);
+    expect(d).toEqual({ decision: "rejected", reason: "changed my mind", commentId: 12 });
+  });
+
+  it("the greatest id wins regardless of array order", () => {
+    const comments = [
+      comment(12, "/homonculus reject changed my mind"),
+      comment(11, "/homonculus approve"),
+    ];
+    const d = findDecision(comments, 10);
+    expect(d).toEqual({ decision: "rejected", reason: "changed my mind", commentId: 12 });
+  });
+
+  it("interleaved prose and factory-marked comments do not change the outcome", () => {
+    const comments = [
+      comment(11, "/homonculus reject too broad"),
+      comment(12, "still thinking about it"),
+      comment(13, `${STATUS_MARKER}\n/homonculus approve`),
+      comment(14, "/homonculus approve narrowed scope"),
+      comment(15, `${PLAN_MARKER}\n/homonculus approve`),
+      comment(16, "just chatting"),
+    ];
+    const d = findDecision(comments, 10);
+    expect(d).toEqual({ decision: "approved", reason: "narrowed scope", commentId: 14 });
+  });
+
+  it("a decision at or before the plan id never wins, even if it is the only one", () => {
+    expect(findDecision([comment(10, "/homonculus approve")], 10)).toBeNull();
+    expect(findDecision([comment(9, "/homonculus reject")], 10)).toBeNull();
+    expect(findDecision([comment(9, "/homonculus reject"), comment(12, "/homonculus approve")], 10)).toEqual({
+      decision: "approved",
+      reason: "",
+      commentId: 12,
+    });
+  });
+});
+
 describe("parseRemoteUrl", () => {
   it("parses https URLs", () => {
     expect(parseRemoteUrl("https://github.com/adit-prawira/homonculus.git")).toEqual({

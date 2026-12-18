@@ -29,20 +29,23 @@ export interface ApprovalDecision {
 
 /**
  * Scan comments posted after the plan comment for an explicit human decision.
- * Factory-authored comments (marked) are ignored.
+ * Factory-authored comments (marked) are ignored. Latest wins: the qualifying
+ * decision with the greatest comment id supersedes earlier ones.
  */
 export function findDecision(comments: IssueComment[], afterCommentId: number): ApprovalDecision | null {
+  let latest: ApprovalDecision | null = null;
   for (const c of comments) {
     if (c.id <= afterCommentId) continue;
     if (c.body.includes(PLAN_MARKER) || c.body.includes(STATUS_MARKER)) continue;
     const m = c.body.match(COMMAND_RE);
     if (!m) continue;
     const verb = m[1]?.toLowerCase();
-    const reason = (m[2] ?? "").trim();
-    if (verb === "approve") return { decision: "approved", reason, commentId: c.id };
-    if (verb === "reject") return { decision: "rejected", reason, commentId: c.id };
+    if (verb !== "approve" && verb !== "reject") continue;
+    if (!latest || c.id > latest.commentId) {
+      latest = { decision: verb === "approve" ? "approved" : "rejected", reason: (m[2] ?? "").trim(), commentId: c.id };
+    }
   }
-  return null;
+  return latest;
 }
 
 export function resolveGitHubToken(): string {
