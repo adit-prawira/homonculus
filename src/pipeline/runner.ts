@@ -12,6 +12,7 @@ import type { StationContext, StationResult } from "../stations/types.js";
 import { verifyStation } from "../stations/verify.js";
 import { verifyBehaviorStation } from "../stations/verify-behavior.js";
 import type { AgentRuntime } from "../runtime/types.js";
+import { StationRunError } from "../runtime/types.js";
 import type { ItemPatch, ItemRow, Store } from "../state/store.js";
 import { exec } from "../util/exec.js";
 import { log } from "../util/log.js";
@@ -205,6 +206,9 @@ export async function runItem(deps: RunnerDeps, issue: number, opts: RunnerOptio
     } catch (err) {
       result = { outcome: "error", detail: (err as Error).message };
       log.error(`${state}: ${(err as Error).message}`);
+      if (err instanceof StationRunError && err.partial) {
+        store.recordSession(repo, issue, state, err.partial.sessionId, null, err.partial.cost, err.partial.tokensIn, err.partial.tokensOut);
+      }
     }
     if (result.session) {
       store.recordSession(

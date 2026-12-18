@@ -37,6 +37,20 @@ export interface StationRunResult {
 }
 
 /**
+ * A station session failed, but the session existed and may have spent credits.
+ * `partial` carries the best-effort cost accounting so failed runs stay observable.
+ */
+export class StationRunError extends Error {
+  constructor(
+    message: string,
+    public partial?: { sessionId: string; cost: number; tokensIn: number; tokensOut: number },
+  ) {
+    super(message);
+    this.name = "StationRunError";
+  }
+}
+
+/**
  * The seam between the factory and whatever executes agent work.
  * v1 ships one implementation: OpenCode.
  */

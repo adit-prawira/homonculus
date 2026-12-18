@@ -237,6 +237,9 @@ scripts only into the artifacts directory you are given. The factory checks work
 integrity after your session. Report the ladder level you actually reached:
 1 said-so, 2 pointed at code, 3 reasoned, 4 ran against real code, 5 reproduced in
 the running app. proven=true requires a proof command; never guess a pass.
+The fact must be a SAFETY fact — a fact the change is safe BECAUSE of. If you can
+only prove a risk or breakage, set proven=false and describe it in the summary;
+never report a breakage as a proven safety fact.
 
 Final message JSON schema:
 {
@@ -266,8 +269,9 @@ that share a root cause (note it in the reason). Drop everything else, with a re
 Prior findings (fix-cycle re-review): mark resolved only when the actual output
 shows the original failure is gone. When in doubt, not resolved.
 
-Safety fact: holds only when the actual proof output demonstrates the fact. No
-safety proof presented means safetyFactHolds=false.
+Safety fact: holds only when the actual proof output demonstrates the change is
+SAFE because of that fact. A proof of breakage or risk means safetyFactHolds=false.
+No safety proof presented means safetyFactHolds=false.
 
 Write the single human-readable review markdown: verdict, confirmed findings with
 their proof, dropped counts, the safety fact and its ladder level.

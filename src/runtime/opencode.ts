@@ -1,8 +1,10 @@
-import { OpenCode, type OpenCodeClient } from "@opencode/client";
+import { ClientError, OpenCode, type OpenCodeClient } from "@opencode/client";
 import { Service } from "@opencode/client/service";
+import { Agent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from "undici";
 import { log } from "../util/log.js";
 import {
   parseModel,
+  StationRunError,
   type AgentRuntime,
   type RuntimeEvent,
   type StationRunOptions,
@@ -54,6 +56,28 @@ function permissionsFor(opts: StationRunOptions): Permission[] {
 export interface OpenCodeRuntimeOptions {
   /** Connect to an explicit server URL instead of the local background service. */
   serverUrl?: string;
+  /** Fetch implementation override (tests). Defaults to undici with long-poll timeouts disabled. */
+  fetch?: typeof globalThis.fetch;
+}
+
+// session.wait is a long-poll held open for the whole station. Node's built-in fetch
+// (undici) kills requests after its default 300s headers/body timeout — shorter than
+// real stations. Disable those timeouts for the factory's client.
+const longPollAgent = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+// Node's global fetch types (undici-types) and undici's own types are separate universes;
+// the runtime shapes are identical, so bridge them explicitly.
+const longPollFetch: typeof globalThis.fetch = (url, init) =>
+  undiciFetch(url as URL, { ...init, dispatcher: longPollAgent } as unknown as UndiciRequestInit) as unknown as Promise<Response>;
+
+const TRANSPORT_RETRIES = 3;
+const TRANSPORT_BACKOFF_MS = [500, 1_000, 2_000];
+
+function isTransportError(err: unknown): boolean {
+  return err instanceof ClientError && err.reason === "Transport";
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
@@ -90,7 +114,7 @@ export class OpenCodeRuntime implements AgentRuntime {
       headers = Service.headers(endpoint);
       log.debug(`openCode service at ${baseUrl}`);
     }
-    this.client = OpenCode.make({ baseUrl, headers });
+    this.client = OpenCode.make({ baseUrl, headers, fetch: this.opts.fetch ?? longPollFetch });
     this.eventAbort = new AbortController();
     this.eventPump = this.pumpEvents(this.client, this.eventAbort.signal);
     return this.client;
@@ -145,24 +169,66 @@ export class OpenCodeRuntime implements AgentRuntime {
 
       const messages = await client.session.context({ sessionID: sessionId });
       return summarize(sessionId, messages);
+    } catch (err) {
+      // The session existed and may have spent credits; keep failed runs observable.
+      const partial = await this.bestEffortCost(client, sessionId);
+      throw new StationRunError((err as Error).message, partial ?? undefined);
     } finally {
       this.listeners.delete(sessionId);
     }
   }
 
-  private async waitWithTimeout(client: OpenCodeClient, sessionId: string, timeoutMs: number): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        void client.session.interrupt({ sessionID: sessionId }).catch(() => {});
-        reject(new Error(`Station timed out after ${Math.round(timeoutMs / 60_000)} minutes.`));
-      }, timeoutMs);
-      timer.unref();
-    });
+  private async bestEffortCost(
+    client: OpenCodeClient,
+    sessionId: string,
+  ): Promise<{ sessionId: string; cost: number; tokensIn: number; tokensOut: number } | null> {
     try {
-      await Promise.race([client.session.wait({ sessionID: sessionId }), timeout]);
-    } finally {
-      if (timer) clearTimeout(timer);
+      const messages = await client.session.context({ sessionID: sessionId });
+      let cost = 0;
+      let tokensIn = 0;
+      let tokensOut = 0;
+      for (const m of messages as AssistantLike[]) {
+        if (m.type !== "assistant") continue;
+        cost += m.cost ?? 0;
+        tokensIn += m.tokens?.input ?? 0;
+        tokensOut += m.tokens?.output ?? 0;
+      }
+      return { sessionId, cost, tokensIn, tokensOut };
+    } catch {
+      return null;
+    }
+  }
+
+  private async waitWithTimeout(client: OpenCodeClient, sessionId: string, timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    // A transport drop does not stop the session server-side; re-issuing wait is safe.
+    for (let attempt = 0; ; attempt++) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        void client.session.interrupt({ sessionID: sessionId }).catch(() => {});
+        throw new Error(`Station timed out after ${Math.round(timeoutMs / 60_000)} minutes.`);
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          void client.session.interrupt({ sessionID: sessionId }).catch(() => {});
+          reject(new Error(`Station timed out after ${Math.round(timeoutMs / 60_000)} minutes.`));
+        }, remaining);
+        timer.unref();
+      });
+      try {
+        await Promise.race([client.session.wait({ sessionID: sessionId }), timeout]);
+        return;
+      } catch (err) {
+        if (isTransportError(err) && attempt < TRANSPORT_RETRIES && Date.now() < deadline) {
+          log.warn(`session wait transport error; retrying (${attempt + 1}/${TRANSPORT_RETRIES}): ${(err as Error).message}`);
+          await sleep(TRANSPORT_BACKOFF_MS[attempt] ?? 2_000);
+          continue;
+        }
+        throw err;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
     }
   }
 

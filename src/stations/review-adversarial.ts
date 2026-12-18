@@ -3,6 +3,7 @@ import path from "node:path";
 import type { Evidence, Rung, Verdict } from "../pipeline/confidence.js";
 import { aggregateReview, prepareFindings, type SeatedFinding } from "../pipeline/review-verdict.js";
 import type { StationRunResult } from "../runtime/types.js";
+import { StationRunError } from "../runtime/types.js";
 import { exec, type ExecResult } from "../util/exec.js";
 import { log } from "../util/log.js";
 import { capturePatch, restoreWorktree, stagedDiff, worktreeSnapshot } from "../workspace/worktree.js";
@@ -172,6 +173,12 @@ export async function adversarialReviewStation(ctx: StationContext): Promise<Sta
   const seats: SeatReport[] = [];
   const baseline = worktreeSnapshot(ctx.worktree);
 
+  /** Failed sessions still spent credits; keep them observable. */
+  const partialSession = (err: unknown): StationRunResult | null =>
+    err instanceof StationRunError && err.partial
+      ? { sessionId: err.partial.sessionId, messageId: "", text: "", cost: err.partial.cost, tokensIn: err.partial.tokensIn, tokensOut: err.partial.tokensOut }
+      : null;
+
   const recover = (label: string): boolean => {
     log.warn(`review: ${label} contaminated the worktree; restoring from changes.patch`);
     try {
@@ -227,6 +234,8 @@ export async function adversarialReviewStation(ctx: StationContext): Promise<Sta
       for (const f of output.findings) claims.push({ ...f, seat });
     } catch (err) {
       log.warn(`review: adversary ${seat} failed: ${(err as Error).message}`);
+      const p = partialSession(err);
+      if (p) sessions.push(p);
       seatReport.status = "failed";
       if (worktreeSnapshot(ctx.worktree) !== baseline) {
         if (!recover(`adversary ${seat}`)) {
@@ -267,6 +276,8 @@ export async function adversarialReviewStation(ctx: StationContext): Promise<Sta
     }
   } catch (err) {
     log.warn(`review: blast-radius seat failed: ${(err as Error).message}`);
+    const p = partialSession(err);
+    if (p) sessions.push(p);
     if (worktreeSnapshot(ctx.worktree) !== baseline && !recover("blast-radius seat")) {
       return { outcome: "error", detail: "worktree restore failed after blast-radius seat", sessions };
     }
@@ -410,6 +421,8 @@ export async function adversarialReviewStation(ctx: StationContext): Promise<Sta
     judge = r.output;
     judgeSession = r.session;
   } catch (err) {
+    const p = partialSession(err);
+    if (p) sessions.push(p);
     return { outcome: "error", detail: `review judge failed: ${(err as Error).message}`, sessions };
   }
 
