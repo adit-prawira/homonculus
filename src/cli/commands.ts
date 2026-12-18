@@ -4,6 +4,7 @@ import pc from "picocolors";
 import { CONFIG_FILENAME, loadConfig } from "../config/load.js";
 import { dbPath, factoryHome, itemDir, repoSlug } from "../config/paths.js";
 import { Forge } from "../forge/github.js";
+import { rungLabel, type Rung } from "../pipeline/confidence.js";
 import { runItem } from "../pipeline/runner.js";
 import { OpenCodeRuntime } from "../runtime/opencode.js";
 import { VERIFY_INIT_SYSTEM, verifyInitPrompt } from "../stations/prompts.js";
@@ -216,6 +217,21 @@ export function statusCommand(issueStr: string | undefined, opts: GlobalOpts): v
   }
 }
 
+const VERDICT_COLORS: Record<string, (s: string) => string> = {
+  verified: pc.green,
+  not_verified: pc.red,
+  inconclusive: pc.yellow,
+};
+
+/**
+ * Single-line, terminal-safe display cell. Stored evidence/event text can contain
+ * anything an agent wrote: line separators forge extra rows, C0/C1 controls (ESC,
+ * backspace, VT, FF, NEL) spoof the terminal. Replace them all with spaces.
+ */
+export function sanitizeCell(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").trim();
+}
+
 export function logsCommand(issueStr: string, opts: GlobalOpts & { tail?: string }): void {
   const issue = Number(issueStr);
   const loaded = loadConfig(cwd(opts));
@@ -228,14 +244,26 @@ export function logsCommand(issueStr: string, opts: GlobalOpts & { tail?: string
       return;
     }
     for (const e of events) {
-      const station = e.station ? pc.magenta(`[${e.station}]`) : "";
-      const detail = e.detail ? pc.dim(` ${e.detail}`) : "";
+      const station = e.station ? pc.magenta(`[${sanitizeCell(e.station)}]`) : "";
+      const detail = e.detail ? pc.dim(` ${sanitizeCell(e.detail)}`) : "";
       console.log(`${pc.dim(e.at)} ${e.kind} ${station}${detail}`);
     }
     const sessions = store.sessions(loaded.repo, issue);
     if (sessions.length > 0) {
       const cost = sessions.reduce((s, x) => s + x.cost, 0);
       log.info(`${sessions.length} agent session(s), total cost $${cost.toFixed(4)}`);
+    }
+    const evidence = store.evidence(loaded.repo, issue);
+    if (evidence.length > 0) {
+      log.info("evidence:");
+      for (const row of evidence) {
+        const rung = pc.cyan(rungLabel(row.rung as Rung));
+        const verdictText = sanitizeCell(row.verdict);
+        const color = Object.hasOwn(VERDICT_COLORS, verdictText) ? VERDICT_COLORS[verdictText] : undefined;
+        const verdict = color ? color(verdictText) : verdictText;
+        const summary = sanitizeCell(row.summary);
+        console.log(`${pc.magenta(`[${sanitizeCell(row.station)}]`)} ${rung} ${verdict}${pc.dim(` — ${summary}`)}`);
+      }
     }
   } finally {
     store.close();
