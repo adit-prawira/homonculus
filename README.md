@@ -156,6 +156,36 @@ contains exactly the execute changes. It was proven red on the pre-fix code and 
 the fix. The read-only safety invariant depends on OpenCode's live permission semantics,
 so it is guarded by the runnable `smoke-permissions.ts` canary rather than a pure property.
 
+### Behavioral verification
+
+After deterministic VERIFY passes, **VERIFY-BEHAVIOR** drives the real app the way a
+user would, following the repo's verification skill, and captures **rung-5 evidence**
+("reproduced in the running app"). A failed behavioral check loops back to EXECUTE
+within the shared fix budget (`verify.maxFixCycles`); a `verified` claim with no
+captured evidence is downgraded to inconclusive — no evidence, no pass.
+
+Generate the skill first:
+
+```sh
+homonculus verify init
+```
+
+This runs an OpenCode agent session (uses model credits) that interviews the codebase
+and writes `.opencode/skills/verify-<app>/` — a `SKILL.md` plus a `features/` map —
+then **proves** it by launching the app and driving one mapped feature before handing
+it over. This repo's own skill lives at `.opencode/skills/verify-homonculus/`.
+
+Behavioral verification is **opt-in**: skills are auto-discovered under
+`.opencode/skills/verify-*` (override with `verification.skill`). Without a skill the
+run proceeds with a recorded gap; set `"verification": { "required": true }` in
+`homonculus.json` (default `false`) to make an inconclusive behavioral check escalate
+to `needs_human` instead of proceeding.
+
+Every station appends a row to the item's append-only `decisions.tsv`
+(ts / phase / decision / why / evidence / result) in its artifacts dir under
+`~/.homonculus/items/<owner>-<repo>/<issue>/` — the show-me-your-work trail a human
+reads at PR-review time.
+
 ## Roadmap
 
 - **M3** — intake daemon (`homonculus run`): poll labeled issues, drive them with a
