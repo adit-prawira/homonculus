@@ -4,6 +4,7 @@ import pc from "picocolors";
 import { CONFIG_FILENAME, loadConfig } from "../config/load.js";
 import { dbPath, factoryHome, itemDir, repoSlug } from "../config/paths.js";
 import { Forge } from "../forge/github.js";
+import { rungLabel, type Rung } from "../pipeline/confidence.js";
 import { runItem } from "../pipeline/runner.js";
 import { OpenCodeRuntime } from "../runtime/opencode.js";
 import { VERIFY_INIT_SYSTEM, verifyInitPrompt } from "../stations/prompts.js";
@@ -216,6 +217,12 @@ export function statusCommand(issueStr: string | undefined, opts: GlobalOpts): v
   }
 }
 
+const VERDICT_COLORS: Record<string, (s: string) => string> = {
+  verified: pc.green,
+  not_verified: pc.red,
+  inconclusive: pc.yellow,
+};
+
 export function logsCommand(issueStr: string, opts: GlobalOpts & { tail?: string }): void {
   const issue = Number(issueStr);
   const loaded = loadConfig(cwd(opts));
@@ -236,6 +243,17 @@ export function logsCommand(issueStr: string, opts: GlobalOpts & { tail?: string
     if (sessions.length > 0) {
       const cost = sessions.reduce((s, x) => s + x.cost, 0);
       log.info(`${sessions.length} agent session(s), total cost $${cost.toFixed(4)}`);
+    }
+    const evidence = store.evidence(loaded.repo, issue);
+    if (evidence.length > 0) {
+      log.info("evidence:");
+      for (const row of evidence) {
+        const rung = pc.cyan(rungLabel(row.rung as Rung));
+        const color = Object.hasOwn(VERDICT_COLORS, row.verdict) ? VERDICT_COLORS[row.verdict] : undefined;
+        const verdict = color ? color(row.verdict) : row.verdict;
+        const summary = row.summary.replace(/[\r\n\u2028\u2029]+/g, " ");
+        console.log(`${pc.magenta(`[${row.station}]`)} ${rung} ${verdict}${pc.dim(` — ${summary}`)}`);
+      }
     }
   } finally {
     store.close();
