@@ -1,0 +1,24 @@
+# AGENTS.md
+
+## Git rules (non-negotiable)
+
+`main` belongs to the repo owner (@adit-prawira) alone. These rules apply to every
+agent and automated session working in this repository:
+
+- Never push to `main` — no direct push, no force push, no `--all`/`--mirror`,
+  no refspec tricks (`HEAD:main`, `+main`). A pre-push hook and a GitHub ruleset
+  enforce this; do not attempt to work around them.
+- Never merge a pull request. Opening and updating PRs is fine; merging is the
+  owner's exclusive action. This includes `gh pr merge`, auto-merge, and merge
+  via the API.
+- Never change repository settings: rulesets, branch protection, CODEOWNERS,
+  collaborators, or the git rules in this file.
+- Work only on your assigned branch (e.g. `homonculus/issue-N`). Force-push
+  (`--force-with-lease`) is allowed only on your own issue branch, never on
+  `main` or anyone else's branch.
+- Finish by opening or updating a PR against `main`, then stop. A human reviews
+  and merges.
+
+## Project commands
+
+Defined in `homonculus.json`: `npm run test`, `npm run typecheck`, `npm run build`.
