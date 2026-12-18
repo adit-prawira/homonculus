@@ -1,0 +1,118 @@
+import * as fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import { findDecision, PLAN_MARKER, STATUS_MARKER, type ApprovalDecision, type IssueComment } from "./github.js";
+
+const PLAN_ID = 100;
+
+type Kind = "approve" | "reject" | "prose" | "marked";
+
+interface GenComment {
+  id: number;
+  kind: Kind;
+  reason: string;
+  prose: string;
+  marker: string;
+}
+
+// Reasons must stay single-line: COMMAND_RE's (.*)$ with the m flag stops at JS
+// line terminators. Markers are excluded so a decision body is never skipped as
+// factory-authored. Prose must never embed the command prefix (case-insensitive).
+const reasonArb = fc
+  .string()
+  .filter((s) => !/[\r\n\u2028\u2029]/.test(s) && !s.includes(PLAN_MARKER) && !s.includes(STATUS_MARKER));
+const proseArb = fc.string().filter((s) => !/\/homonculus/i.test(s));
+
+const commentArb: fc.Arbitrary<GenComment> = fc.record({
+  id: fc.integer({ min: 0, max: 300 }),
+  kind: fc.constantFrom<Kind>("approve", "reject", "prose", "marked"),
+  reason: reasonArb,
+  prose: proseArb,
+  marker: fc.constantFrom(PLAN_MARKER, STATUS_MARKER),
+});
+
+// Unique ids are required for permutation invariance.
+const commentsArb = fc.uniqueArray(commentArb, { selector: (c) => c.id, maxLength: 40 });
+
+function render(c: GenComment): IssueComment {
+  let body: string;
+  if (c.kind === "approve") body = `/homonculus approve ${c.reason}`;
+  else if (c.kind === "reject") body = `/homonculus reject ${c.reason}`;
+  else if (c.kind === "marked") body = `${c.marker}\n/homonculus approve ${c.reason}`;
+  else body = c.prose;
+  return { id: c.id, body, author: "human", createdAt: new Date().toISOString() };
+}
+
+function renderAll(cs: GenComment[]): IssueComment[] {
+  return cs.map(render);
+}
+
+/** Qualification is known by construction; the oracle never re-implements COMMAND_RE. */
+function oracle(cs: GenComment[]): ApprovalDecision | null {
+  let best: GenComment | null = null;
+  for (const c of cs) {
+    if ((c.kind === "approve" || c.kind === "reject") && c.id > PLAN_ID) {
+      if (!best || c.id > best.id) best = c;
+    }
+  }
+  if (!best) return null;
+  return {
+    decision: best.kind === "approve" ? "approved" : "rejected",
+    reason: best.reason.trim(),
+    commentId: best.id,
+  };
+}
+
+describe("findDecision (property)", () => {
+  it("equals the max-id oracle over arbitrary comment sequences", () => {
+    fc.assert(
+      fc.property(commentsArb, (cs) => {
+        expect(findDecision(renderAll(cs), PLAN_ID)).toEqual(oracle(cs));
+      }),
+      { numRuns: 500, seed: 41 },
+    );
+  });
+
+  it("is invariant under permutation of the input array", () => {
+    const shuffledArb = commentsArb.chain((cs) =>
+      fc.tuple(fc.constant(cs), fc.shuffledSubarray(cs, { minLength: cs.length, maxLength: cs.length })),
+    );
+    fc.assert(
+      fc.property(shuffledArb, ([cs, shuffled]) => {
+        expect(findDecision(renderAll(shuffled), PLAN_ID)).toEqual(findDecision(renderAll(cs), PLAN_ID));
+      }),
+      { numRuns: 500, seed: 42 },
+    );
+  });
+
+  it("a qualifying decision with a higher id always supersedes the result", () => {
+    fc.assert(
+      fc.property(commentsArb, fc.constantFrom<"approve" | "reject">("approve", "reject"), (cs, verb) => {
+        const newId = Math.max(PLAN_ID, ...cs.map((c) => c.id)) + 1;
+        const extra: GenComment = { id: newId, kind: verb, reason: "final say", prose: "", marker: PLAN_MARKER };
+        const expected: ApprovalDecision = {
+          decision: verb === "approve" ? "approved" : "rejected",
+          reason: "final say",
+          commentId: newId,
+        };
+        expect(findDecision([...renderAll(cs), render(extra)], PLAN_ID)).toEqual(expected);
+      }),
+      { numRuns: 500, seed: 43 },
+    );
+  });
+
+  it("appending lower-id comments never changes the result", () => {
+    const withExtraArb = commentsArb.chain((cs) => {
+      const base = oracle(cs);
+      const cap = base ? base.commentId : PLAN_ID;
+      return fc.tuple(fc.constant(cs), commentArb.map((c) => ({ ...c, id: Math.min(c.id, cap) })));
+    });
+    fc.assert(
+      fc.property(withExtraArb, ([cs, extra]) => {
+        const before = findDecision(renderAll(cs), PLAN_ID);
+        const after = findDecision([...renderAll(cs), render(extra)], PLAN_ID);
+        expect(after).toEqual(before);
+      }),
+      { numRuns: 500, seed: 44 },
+    );
+  });
+});
