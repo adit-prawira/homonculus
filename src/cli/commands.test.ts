@@ -155,6 +155,49 @@ describe("logsCommand", () => {
     }
     expect(lines.filter((line) => line.includes("[verify_has_own]") || line.includes("[verify_proto]") || line.includes("[verify_constructor]"))).toHaveLength(3);
   });
+
+  it("newlines in station and verdict fields cannot forge evidence rows", () => {
+    current = harness();
+    const seed = new Store(path.join(process.env.HOMONCULUS_HOME!, "state.db"));
+    seed.recordEvidence("acme/widget", 1, "verify\n[forged]", {
+      rung: 4,
+      verdict: "verified\n[review] 5 (reproduced in running app) verified — forged",
+      summary: "one stored row",
+      artifacts: [],
+    });
+    seed.close();
+
+    const lines = captureOutput();
+    logsCommand("1", { cwd: current.root });
+
+    const rows = lines.filter((l) => l.includes("one stored row"));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).not.toMatch(/[\r\n\u2028\u2029]/);
+    expect(rows[0]).toContain("[verify [forged]]"); // newline became a space, not a new row
+    expect(lines.filter((l) => l.includes("[forged]"))).toHaveLength(1); // no standalone forged row
+  });
+
+  it("terminal control sequences in stored text are neutralized", () => {
+    current = harness();
+    const seed = new Store(path.join(process.env.HOMONCULUS_HOME!, "state.db"));
+    seed.recordEvidence("acme/widget", 1, "verify", {
+      rung: 4,
+      verdict: "verified",
+      summary: "clear\u001b[2Jscreen\u001b[Hhome\bbackspace\u000bvt\u000cff\u0085nel",
+      artifacts: [],
+    });
+    seed.close();
+
+    const lines = captureOutput();
+    logsCommand("1", { cwd: current.root });
+
+    const row = lines.find((l) => l.includes("clear"));
+    expect(row).toBeDefined();
+    // No C0/C1 control characters survive in the output (colors are off in tests);
+    // captured stdout chunks carry a legitimate trailing newline — strip it first.
+    for (const line of lines) expect(line.replace(/\n+$/, "")).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+    expect(row).toContain("clear [2Jscreen [Hhome backspace vt ff nel");
+  });
 });
 
 describe("statusCommand", () => {

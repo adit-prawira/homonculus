@@ -223,6 +223,15 @@ const VERDICT_COLORS: Record<string, (s: string) => string> = {
   inconclusive: pc.yellow,
 };
 
+/**
+ * Single-line, terminal-safe display cell. Stored evidence/event text can contain
+ * anything an agent wrote: line separators forge extra rows, C0/C1 controls (ESC,
+ * backspace, VT, FF, NEL) spoof the terminal. Replace them all with spaces.
+ */
+export function sanitizeCell(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").trim();
+}
+
 export function logsCommand(issueStr: string, opts: GlobalOpts & { tail?: string }): void {
   const issue = Number(issueStr);
   const loaded = loadConfig(cwd(opts));
@@ -235,8 +244,8 @@ export function logsCommand(issueStr: string, opts: GlobalOpts & { tail?: string
       return;
     }
     for (const e of events) {
-      const station = e.station ? pc.magenta(`[${e.station}]`) : "";
-      const detail = e.detail ? pc.dim(` ${e.detail}`) : "";
+      const station = e.station ? pc.magenta(`[${sanitizeCell(e.station)}]`) : "";
+      const detail = e.detail ? pc.dim(` ${sanitizeCell(e.detail)}`) : "";
       console.log(`${pc.dim(e.at)} ${e.kind} ${station}${detail}`);
     }
     const sessions = store.sessions(loaded.repo, issue);
@@ -249,10 +258,11 @@ export function logsCommand(issueStr: string, opts: GlobalOpts & { tail?: string
       log.info("evidence:");
       for (const row of evidence) {
         const rung = pc.cyan(rungLabel(row.rung as Rung));
-        const color = Object.hasOwn(VERDICT_COLORS, row.verdict) ? VERDICT_COLORS[row.verdict] : undefined;
-        const verdict = color ? color(row.verdict) : row.verdict;
-        const summary = row.summary.replace(/[\r\n\u2028\u2029]+/g, " ");
-        console.log(`${pc.magenta(`[${row.station}]`)} ${rung} ${verdict}${pc.dim(` — ${summary}`)}`);
+        const verdictText = sanitizeCell(row.verdict);
+        const color = Object.hasOwn(VERDICT_COLORS, verdictText) ? VERDICT_COLORS[verdictText] : undefined;
+        const verdict = color ? color(verdictText) : verdictText;
+        const summary = sanitizeCell(row.summary);
+        console.log(`${pc.magenta(`[${sanitizeCell(row.station)}]`)} ${rung} ${verdict}${pc.dim(` — ${summary}`)}`);
       }
     }
   } finally {
