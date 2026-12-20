@@ -18,6 +18,8 @@ agent and automated session working in this repository:
   `main` or anyone else's branch.
 - Finish by opening or updating a PR against `main`, then stop. A human reviews
   and merges.
+- Merges are squash or rebase only — never merge commits. Repo settings enforce
+  this; do not re-enable merge commits.
 
 ## Project commands
 
