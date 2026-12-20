@@ -115,3 +115,16 @@ export function transition(state: ItemState, outcome: StationOutcome, budget: Cy
       return { state, stop: true };
   }
 }
+
+/**
+ * Resume target to store as `lastStation` when the iteration budget exhausts, or
+ * null to leave the item unchanged. Never a state that wedges resume: terminal
+ * states are already finished, and an item already in a paused failure
+ * (`failed`/`needs_human`) keeps its existing runnable resume target instead of
+ * being re-escalated (which would overwrite it with a state the runner breaks on).
+ */
+export function exhaustionResumeTarget(state: ItemState): ItemState | null {
+  if (TERMINAL_STATES.has(state)) return null;
+  if (state === "failed" || state === "needs_human") return null;
+  return state;
+}

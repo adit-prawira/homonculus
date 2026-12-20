@@ -107,7 +107,7 @@ function mockRuntime(opts: { executeWrites?: boolean } = {}): AgentRuntime {
   };
 }
 
-function mockForge(comments: IssueComment[] = []): Forge & { comments: IssueComment[]; prs: { title: string }[] } {
+function mockForge(comments: IssueComment[] = [], onListComments?: () => void): Forge & { comments: IssueComment[]; prs: { title: string }[] } {
   const state = { comments: [...comments], prs: [] as { title: string }[] };
   const forge = {
     ...state,
@@ -121,6 +121,7 @@ function mockForge(comments: IssueComment[] = []): Forge & { comments: IssueComm
       return "main";
     },
     async listComments() {
+      onListComments?.();
       return state.comments;
     },
     async comment(_n: number, body: string) {
@@ -473,6 +474,40 @@ describe("iteration budget exhaustion escalates", () => {
     expect(resumed.state).toBe("done");
     expect(h.store.sessions("acme/widget", 46).filter((session) => session.station === "execute")).toHaveLength(2);
     expect(contentOf(resumed.worktree!)).toBe("hello");
+    expect(forge.prs).toHaveLength(1);
+  });
+
+  it("a concurrent failure at the exhaustion boundary never wedges resume (lastStation stays runnable)", async () => {
+    const h = harness();
+    active = h;
+    const issue = 47;
+    // Another runner fails the item during the final approval-gate poll, leaving a
+    // runnable resume target (execute). Exhaustion must not clobber it with `failed`.
+    let armed = false;
+    let injected = false;
+    const forge = mockForge([], () => {
+      if (armed && !injected && h.store.getItem("acme/widget", issue)?.state === "awaiting_approval") {
+        injected = true;
+        h.store.patchItem("acme/widget", issue, { state: "failed", error: "concurrent runner failure", lastStation: "execute" });
+      }
+    });
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+
+    const paused = await runItem(deps, issue, { wait: false });
+    expect(paused.state).toBe("awaiting_approval");
+
+    armed = true;
+    const exhausted = await runItem(deps, issue, { wait: true, maxIterations: 1, pollIntervalSec: 0.001 });
+    expect(injected).toBe(true);
+    // The runnable resume target must survive exhaustion — never the paused `failed`.
+    expect(exhausted.lastStation).toBe("execute");
+
+    // After approval, re-running must resume execute and reach done — not wedge.
+    forge.comments.push({ id: paused.planCommentId! + 1, body: "/homonculus approve", author: "human", createdAt: new Date().toISOString() });
+    const sessionsBefore = h.store.sessions("acme/widget", issue).length;
+    const resumed = await runItem(deps, issue, { wait: false });
+    expect(resumed.state).toBe("done");
+    expect(h.store.sessions("acme/widget", issue).length).toBeGreaterThan(sessionsBefore);
     expect(forge.prs).toHaveLength(1);
   });
 });

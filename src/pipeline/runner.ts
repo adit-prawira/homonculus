@@ -17,7 +17,7 @@ import type { ItemPatch, ItemRow, Store } from "../state/store.js";
 import { exec } from "../util/exec.js";
 import { log } from "../util/log.js";
 import { ensureWorktree, pristineWorktree } from "../workspace/worktree.js";
-import { PAUSED_STATES, TERMINAL_STATES, transition, type ItemState } from "./states.js";
+import { exhaustionResumeTarget, PAUSED_STATES, TERMINAL_STATES, transition, type ItemState } from "./states.js";
 import { trailLog, trailPath } from "./trail.js";
 
 const STATION_MAP: Partial<Record<ItemState, (ctx: StationContext) => Promise<StationResult>>> = {
@@ -258,9 +258,10 @@ export async function runItem(deps: RunnerDeps, issue: number, opts: RunnerOptio
   }
 
   item = store.getItem(repo, issue)!;
-  if (i >= maxIterations && !TERMINAL_STATES.has(item.state)) {
+  const resumeTarget = exhaustionResumeTarget(item.state);
+  if (i >= maxIterations && resumeTarget !== null) {
     const reason = `Iteration budget exhausted (${maxIterations} iterations) while in state '${item.state}'.`;
-    store.patchItem(repo, issue, { state: "needs_human", error: reason, lastStation: item.state });
+    store.patchItem(repo, issue, { state: "needs_human", error: reason, lastStation: resumeTarget });
     store.addEvent(repo, issue, "state_change", item.state, { from: item.state, to: "needs_human", reason });
     await escalate(deps, issue, "needs_human", reason);
     item = store.getItem(repo, issue)!;
