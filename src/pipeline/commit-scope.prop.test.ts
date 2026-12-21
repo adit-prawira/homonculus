@@ -43,7 +43,11 @@ function makeHarness(dirtFile: string, execFile: string) {
   return { base, root, home, store, loaded };
 }
 
-function mockRuntime(execFile: string, execContent: string): AgentRuntime {
+function mockRuntime(
+  execFile: string,
+  execContent: string,
+  postDirt?: { target: string; stray: boolean },
+): AgentRuntime {
   return {
     async run(o: StationRunOptions): Promise<StationRunResult> {
       const station = o.sessionTitle.split(" ").pop() ?? "";
@@ -55,8 +59,14 @@ function mockRuntime(execFile: string, execContent: string): AgentRuntime {
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.writeFileSync(file, execContent);
         out = { summary: "wrote file", changes: [execFile] };
-      } else if (station === "review") out = { approved: true, blocking: [], notes: [], review: "ok" };
-      else out = {};
+      } else if (station === "review") {
+        // Post-execute contamination: a later station dirties the worktree before approving.
+        if (postDirt) {
+          fs.appendFileSync(path.join(o.directory, postDirt.target), "post-dirt\n");
+          if (postDirt.stray) fs.writeFileSync(path.join(o.directory, "stray-post.txt"), "junk\n");
+        }
+        out = { approved: true, blocking: [], notes: [], review: "ok" };
+      } else out = {};
       return { sessionId: "s", messageId: "m", text: JSON.stringify(out), cost: 0, tokensIn: 0, tokensOut: 0 };
     },
     async close() {},
@@ -97,14 +107,21 @@ describe("commit scope conservation (property)", () => {
           dirtFile: fc.constantFrom("a.txt", "b.txt", "README.md"),
           execFile: fc.constantFrom("out1.txt", "out2.txt", "nested/out3.txt"),
           execContent: fc.string(),
+          dirtTarget: fc.constantFrom("a.txt", "b.txt", "README.md"),
+          stray: fc.boolean(),
         }),
-        async ({ dirtFile, execFile, execContent }) => {
+        async ({ dirtFile, execFile, execContent, dirtTarget, stray }) => {
           const prevHome = process.env.HOMONCULUS_HOME;
           const h = makeHarness(dirtFile, execFile);
           process.env.HOMONCULUS_HOME = h.home;
           try {
             const item = await runItem(
-              { store: h.store, runtime: mockRuntime(execFile, execContent), forge: mockForge(), loaded: h.loaded },
+              {
+                store: h.store,
+                runtime: mockRuntime(execFile, execContent, { target: dirtTarget, stray }),
+                forge: mockForge(),
+                loaded: h.loaded,
+              },
               1,
               { autoApprove: true, wait: false },
             );

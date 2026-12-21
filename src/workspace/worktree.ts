@@ -89,11 +89,17 @@ export function capturePatch(worktree: string): Buffer {
  * Restore the worktree to exactly the saved patch (factory-owned recovery).
  * The patch must be a full `git diff --cached --binary` against the same HEAD.
  */
-export function restoreWorktree(worktree: string, patchFile: string): void {
-  git(["reset", "--hard", "HEAD"], worktree);
+export function restoreWorktree(worktree: string, patchFile: string, baseCommit = "HEAD"): void {
+  git(["reset", "--hard", baseCommit], worktree);
   git(["clean", "-fd"], worktree);
-  git(["apply", "--whitespace=nowarn", patchFile], worktree);
-  git(["add", "-A"], worktree);
+  // An empty patch (EXECUTE produced no changes) is not valid git-apply input;
+  // reset+clean already restored pristine HEAD.
+  if (fs.statSync(patchFile).size > 0) {
+    git(["apply", "--index", "--whitespace=nowarn", patchFile], worktree);
+  }
+  // Applying an execute patch can change .gitignore. Clean again under the
+  // restored ignore rules; --index keeps intended patch additions tracked.
+  git(["clean", "-fd"], worktree);
 }
 
 /** Stage everything and return the staged diff against HEAD (includes new files). */
