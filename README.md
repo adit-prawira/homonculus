@@ -96,7 +96,11 @@ at the gate instead of polling), `--cwd <dir>` (target a different repo), `-v` (
 {
   "repo": "owner/name",            // optional; defaults to git remote origin
   "baseBranch": "main",            // optional; defaults to the GitHub default branch
-  "intake": { "label": "homonculus", "pollIntervalSec": 60 },
+  "intake": {
+    "label": "homonculus",
+    "pollIntervalSec": 60,
+    "approvers": []                // logins allowed to approve/reject; when non-empty, replaces the collaborator check
+  },
   "commands": {                    // language-agnostic; the factory runs these itself
     "setup": "npm install",        // run once in the worktree
     "test": "npm test",
@@ -127,6 +131,12 @@ at the gate instead of polling), `--cwd <dir>` (target a different repo), `-v` (
 
 Only `commands` really needs your attention — point them at your project's real checks.
 Everything else has sensible defaults. An empty `{}` is valid.
+
+**Who can approve a plan:** `/homonculus approve|reject` issue comments are honored only
+from repo **collaborators** (GitHub API check), or from the explicit `intake.approvers`
+allowlist when it is non-empty (the allowlist then replaces the collaborator check).
+Unauthorized decision comments are ignored, so the human gate is not spoofable on a public
+repo. The local `homonculus approve/reject` CLI is unaffected (an authenticated local action).
 
 ## Where state lives
 

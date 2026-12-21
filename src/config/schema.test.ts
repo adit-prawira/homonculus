@@ -12,6 +12,14 @@ describe("config schema", () => {
     expect(c.review.adversaries).toEqual({ count: 3, models: [] });
     expect(c.runtime.stationTimeoutMin).toBe(30);
     expect(c.conventions).toContain("AGENTS.md");
+    expect(c.intake.approvers).toEqual([]);
+  });
+
+  it("accepts an intake.approvers allowlist and keeps other intake defaults", () => {
+    const c = parseConfig({ intake: { approvers: ["alice", "bob"] } });
+    expect(c.intake.approvers).toEqual(["alice", "bob"]);
+    expect(c.intake.label).toBe("homonculus");
+    expect(c.intake.pollIntervalSec).toBe(60);
   });
 
   it("keeps arbitrary language commands", () => {
