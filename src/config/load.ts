@@ -27,7 +27,10 @@ export function loadConfig(cwd: string): LoadedConfig {
     throw new Error(`Invalid JSON in ${configPath}: ${(err as Error).message}`);
   }
   const config = parseConfig(raw);
-  const info = remoteInfo(root);
-  const repo = config.repo ?? `${info.owner}/${info.name}`;
+  let repo = config.repo;
+  if (!repo) {
+    const info = remoteInfo(root);
+    repo = `${info.owner}/${info.name}`;
+  }
   return { config, root, repo, configPath };
 }

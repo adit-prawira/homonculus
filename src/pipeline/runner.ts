@@ -17,7 +17,7 @@ import type { ItemPatch, ItemRow, Store } from "../state/store.js";
 import { exec } from "../util/exec.js";
 import { log } from "../util/log.js";
 import { ensureWorktree, pristineWorktree } from "../workspace/worktree.js";
-import { PAUSED_STATES, TERMINAL_STATES, transition, type ItemState } from "./states.js";
+import { exhaustionResumeTarget, PAUSED_STATES, TERMINAL_STATES, transition, type ItemState } from "./states.js";
 import { trailLog, trailPath } from "./trail.js";
 
 const STATION_MAP: Partial<Record<ItemState, (ctx: StationContext) => Promise<StationResult>>> = {
@@ -38,6 +38,8 @@ export interface RunnerOptions {
   /** Keep polling for plan approval at the gate (default true). */
   wait?: boolean;
   pollIntervalSec?: number;
+  /** Iteration budget for this run (default 100). Testability override. */
+  maxIterations?: number;
   /** Progress sink for agent tool activity. */
   onEvent?: (e: import("../runtime/types.js").RuntimeEvent) => void;
 }
@@ -74,6 +76,10 @@ export async function runItem(deps: RunnerDeps, issue: number, opts: RunnerOptio
   const slug = repoSlug(repo);
   const wait = opts.wait ?? true;
   const pollMs = (opts.pollIntervalSec ?? config.intake.pollIntervalSec) * 1000;
+  const maxIterations = opts.maxIterations ?? MAX_ITERATIONS;
+  if (!Number.isInteger(maxIterations) || maxIterations < 1) {
+    throw new Error(`maxIterations must be a positive integer, got ${opts.maxIterations}`);
+  }
 
   const issueInfo = await forge.getIssue(issue);
   if (issueInfo.state !== "open") log.warn(`issue #${issue} is ${issueInfo.state}; proceeding anyway`);
@@ -119,7 +125,8 @@ export async function runItem(deps: RunnerDeps, issue: number, opts: RunnerOptio
 
   let announcedWaiting = false;
 
-  for (let i = 0; i < MAX_ITERATIONS; i++) {
+  let i = 0;
+  for (; i < maxIterations; i++) {
     item = store.getItem(repo, issue)!;
     const state = item.state;
 
@@ -142,7 +149,7 @@ export async function runItem(deps: RunnerDeps, issue: number, opts: RunnerOptio
 
     if (state === "awaiting_approval") {
       let outcome: "approved" | "rejected" | null = null;
-      if (item.planApproved || opts.autoApprove) {
+      if (opts.autoApprove) {
         outcome = "approved";
       } else {
         const comments = await forge.listComments(issue);
@@ -152,6 +159,8 @@ export async function runItem(deps: RunnerDeps, issue: number, opts: RunnerOptio
           if (decision.decision === "rejected") {
             await forge.comment(issue, `${STATUS_MARKER}\n**homonculus — plan rejected.** ${decision.reason || ""} Item cancelled.`).catch(() => {});
           }
+        } else if (item.planApproved) {
+          outcome = "approved";
         }
       }
       if (!outcome) {
@@ -249,6 +258,14 @@ export async function runItem(deps: RunnerDeps, issue: number, opts: RunnerOptio
   }
 
   item = store.getItem(repo, issue)!;
+  const resumeTarget = exhaustionResumeTarget(item.state);
+  if (i >= maxIterations && resumeTarget !== null) {
+    const reason = `Iteration budget exhausted (${maxIterations} iterations) while in state '${item.state}'.`;
+    store.patchItem(repo, issue, { state: "needs_human", error: reason, lastStation: resumeTarget });
+    store.addEvent(repo, issue, "state_change", item.state, { from: item.state, to: "needs_human", reason });
+    await escalate(deps, issue, "needs_human", reason);
+    item = store.getItem(repo, issue)!;
+  }
   store.addEvent(repo, issue, "run_end", undefined, { state: item.state });
   return item;
 }
