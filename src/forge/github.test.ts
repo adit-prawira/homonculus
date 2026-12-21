@@ -91,6 +91,37 @@ describe("findDecision latest-wins", () => {
   });
 });
 
+describe("findDecision authorization", () => {
+  const by = (id: number, author: string, body: string): IssueComment => ({
+    id,
+    body,
+    author,
+    createdAt: new Date().toISOString(),
+  });
+  const authorized = (a: string) => a === "alice";
+
+  it("honors a decision from an authorized author", () => {
+    expect(findDecision([by(11, "alice", "/homonculus approve")], 10, authorized)).toEqual({
+      decision: "approved",
+      reason: "",
+      commentId: 11,
+    });
+  });
+
+  it("ignores a decision from an unauthorized author", () => {
+    expect(findDecision([by(11, "mallory", "/homonculus approve")], 10, authorized)).toBeNull();
+  });
+
+  it("an unauthorized latest decision does not supersede an authorized one", () => {
+    const comments = [by(11, "alice", "/homonculus approve"), by(12, "mallory", "/homonculus reject")];
+    expect(findDecision(comments, 10, authorized)).toEqual({ decision: "approved", reason: "", commentId: 11 });
+  });
+
+  it("without a predicate all authors are accepted (backward compatible)", () => {
+    expect(findDecision([by(11, "anyone", "/homonculus approve")], 10)?.commentId).toBe(11);
+  });
+});
+
 describe("parseRemoteUrl", () => {
   it("parses https URLs", () => {
     expect(parseRemoteUrl("https://github.com/adit-prawira/homonculus.git")).toEqual({

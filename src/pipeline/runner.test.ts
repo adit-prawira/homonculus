@@ -107,7 +107,11 @@ function mockRuntime(opts: { executeWrites?: boolean } = {}): AgentRuntime {
   };
 }
 
-function mockForge(comments: IssueComment[] = [], onListComments?: () => void): Forge & { comments: IssueComment[]; prs: { title: string }[] } {
+function mockForge(
+  comments: IssueComment[] = [],
+  onListComments?: () => void,
+  collaborators?: Set<string>,
+): Forge & { comments: IssueComment[]; prs: { title: string }[] } {
   const state = { comments: [...comments], prs: [] as { title: string }[] };
   const forge = {
     ...state,
@@ -128,6 +132,10 @@ function mockForge(comments: IssueComment[] = [], onListComments?: () => void): 
       const id = 1000 + state.comments.length;
       state.comments.push({ id, body, author: "factory", createdAt: new Date().toISOString() });
       return id;
+    },
+    async isCollaborator(username: string) {
+      // Permissive by default so pre-authorization tests stay green; pass a set to restrict.
+      return collaborators ? collaborators.has(username.toLowerCase()) : true;
     },
     async findOpenPR() {
       return null;
@@ -509,6 +517,88 @@ describe("iteration budget exhaustion escalates", () => {
     expect(resumed.state).toBe("done");
     expect(h.store.sessions("acme/widget", issue).length).toBeGreaterThan(sessionsBefore);
     expect(forge.prs).toHaveLength(1);
+  });
+});
+
+describe("plan decision authorization (collaborator check + allowlist)", () => {
+  const decisionComment = (id: number, author: string, verb: "approve" | "reject") => ({
+    id,
+    body: `/homonculus ${verb}`,
+    author,
+    createdAt: new Date().toISOString(),
+  });
+
+  it("a collaborator's approve is honored", async () => {
+    const h = harness();
+    active = h;
+    const forge = mockForge([], undefined, new Set(["alice"]));
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 50, { wait: false });
+    forge.comments.push(decisionComment(paused.planCommentId! + 1, "alice", "approve"));
+    const resumed = await runItem(deps, 50, { wait: false });
+    expect(resumed.state).toBe("done");
+    expect(forge.prs).toHaveLength(1);
+  });
+
+  it("a non-collaborator's approve is ignored (gate stays open)", async () => {
+    const h = harness();
+    active = h;
+    const forge = mockForge([], undefined, new Set(["alice"]));
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 51, { wait: false });
+    forge.comments.push(decisionComment(paused.planCommentId! + 1, "mallory", "approve"));
+    const resumed = await runItem(deps, 51, { wait: false });
+    expect(resumed.state).toBe("awaiting_approval");
+    expect(forge.prs).toHaveLength(0);
+  });
+
+  it("a non-collaborator's reject is ignored (item not cancelled)", async () => {
+    const h = harness();
+    active = h;
+    const forge = mockForge([], undefined, new Set(["alice"]));
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 52, { wait: false });
+    forge.comments.push(decisionComment(paused.planCommentId! + 1, "mallory", "reject"));
+    const resumed = await runItem(deps, 52, { wait: false });
+    expect(resumed.state).toBe("awaiting_approval");
+    expect(forge.prs).toHaveLength(0);
+  });
+
+  it("an unauthorized latest decision never supersedes an authorized one", async () => {
+    const h = harness();
+    active = h;
+    const forge = mockForge([], undefined, new Set(["alice"]));
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 53, { wait: false });
+    forge.comments.push(decisionComment(paused.planCommentId! + 1, "alice", "approve"));
+    forge.comments.push(decisionComment(paused.planCommentId! + 2, "mallory", "reject"));
+    const resumed = await runItem(deps, 53, { wait: false });
+    expect(resumed.state).toBe("done");
+    expect(forge.prs).toHaveLength(1);
+  });
+
+  it("allowlist replaces the collaborator check (listed non-collaborator is honored)", async () => {
+    const h = harness({ intake: { approvers: ["bob"] } });
+    active = h;
+    const forge = mockForge([], undefined, new Set(["alice"]));
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 54, { wait: false });
+    forge.comments.push(decisionComment(paused.planCommentId! + 1, "bob", "approve"));
+    const resumed = await runItem(deps, 54, { wait: false });
+    expect(resumed.state).toBe("done");
+    expect(forge.prs).toHaveLength(1);
+  });
+
+  it("allowlist excludes a collaborator who is not listed", async () => {
+    const h = harness({ intake: { approvers: ["bob"] } });
+    active = h;
+    const forge = mockForge([], undefined, new Set(["alice"]));
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 55, { wait: false });
+    forge.comments.push(decisionComment(paused.planCommentId! + 1, "alice", "approve"));
+    const resumed = await runItem(deps, 55, { wait: false });
+    expect(resumed.state).toBe("awaiting_approval");
+    expect(forge.prs).toHaveLength(0);
   });
 });
 

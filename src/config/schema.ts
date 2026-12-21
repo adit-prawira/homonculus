@@ -26,9 +26,15 @@ export const configSchema = z
       .object({
         label: z.string().default("homonculus"),
         pollIntervalSec: z.number().int().positive().default(60),
+        /**
+         * Explicit allowlist of GitHub logins authorized to approve/reject plans.
+         * When non-empty it REPLACES the repo-collaborator check; when empty,
+         * decisions are honored only from repo collaborators.
+         */
+        approvers: z.array(z.string()).default([]),
       })
       .strict()
-      .default({ label: "homonculus", pollIntervalSec: 60 }),
+      .default({ label: "homonculus", pollIntervalSec: 60, approvers: [] }),
     /** Language-agnostic project commands. The factory runs these itself during verify. */
     commands: z
       .object({

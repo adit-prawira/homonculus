@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { LoadedConfig } from "../config/load.js";
 import { itemDir, repoSlug } from "../config/paths.js";
-import { findDecision, STATUS_MARKER, type Forge } from "../forge/github.js";
+import { findDecision, parseDecisionComment, PLAN_MARKER, STATUS_MARKER, type Forge, type IssueComment } from "../forge/github.js";
 import { executeStation } from "../stations/execute.js";
 import { planStation } from "../stations/plan.js";
 import { prStation } from "../stations/pr.js";
@@ -67,6 +67,34 @@ async function escalate(deps: RunnerDeps, issue: number, state: ItemState, reaso
   } catch (err) {
     log.warn(`could not post escalation comment: ${(err as Error).message}`);
   }
+}
+
+/**
+ * Author filter for plan decisions. A non-empty `intake.approvers` allowlist
+ * replaces the repo-collaborator check; otherwise a decision is honored only from
+ * a collaborator. Unauthorized decision comments are debug-logged and ignored.
+ * Local CLI approval is unaffected (it is an authenticated local action, handled
+ * separately via `planApproved`). Logins are compared case-insensitively.
+ */
+async function decisionAuthorizer(
+  forge: Forge,
+  approvers: string[],
+  comments: IssueComment[],
+  afterCommentId: number,
+): Promise<(author: string) => boolean> {
+  if (approvers.length > 0) {
+    const allowed = new Set(approvers.map((a) => a.toLowerCase()));
+    return (author) => allowed.has(author.toLowerCase());
+  }
+  const allowed = new Set<string>();
+  for (const c of comments) {
+    if (c.id <= afterCommentId) continue;
+    if (c.body.includes(PLAN_MARKER) || c.body.includes(STATUS_MARKER)) continue;
+    if (!parseDecisionComment(c.body)) continue;
+    if (await forge.isCollaborator(c.author)) allowed.add(c.author.toLowerCase());
+    else log.debug(`ignoring plan decision from '${c.author}' (not a collaborator)`);
+  }
+  return (author) => allowed.has(author.toLowerCase());
 }
 
 /** Drive one work item through the factory until it ships, pauses, or fails. Resumable. */
@@ -153,7 +181,8 @@ export async function runItem(deps: RunnerDeps, issue: number, opts: RunnerOptio
         outcome = "approved";
       } else {
         const comments = await forge.listComments(issue);
-        const decision = findDecision(comments, item.planCommentId ?? 0);
+        const isAuthorized = await decisionAuthorizer(forge, config.intake.approvers, comments, item.planCommentId ?? 0);
+        const decision = findDecision(comments, item.planCommentId ?? 0, isAuthorized);
         if (decision) {
           outcome = decision.decision === "approved" ? "approved" : "rejected";
           if (decision.decision === "rejected") {

@@ -28,21 +28,39 @@ export interface ApprovalDecision {
 }
 
 /**
+ * Parse an explicit `/homonculus approve|reject` command from a comment body.
+ * Returns null for prose or anything that is not a decision command. Excluding
+ * factory-authored (marked) comments is the caller's concern.
+ */
+export function parseDecisionComment(body: string): { verb: "approve" | "reject"; reason: string } | null {
+  const m = body.match(COMMAND_RE);
+  if (!m) return null;
+  const verb = m[1]?.toLowerCase();
+  if (verb !== "approve" && verb !== "reject") return null;
+  return { verb, reason: (m[2] ?? "").trim() };
+}
+
+/**
  * Scan comments posted after the plan comment for an explicit human decision.
  * Factory-authored comments (marked) are ignored. Latest wins: the qualifying
- * decision with the greatest comment id supersedes earlier ones.
+ * decision with the greatest comment id supersedes earlier ones. When
+ * `isAuthorized` is provided, comments whose author fails it are ignored, so an
+ * unauthorized author can never produce — or supersede — a decision.
  */
-export function findDecision(comments: IssueComment[], afterCommentId: number): ApprovalDecision | null {
+export function findDecision(
+  comments: IssueComment[],
+  afterCommentId: number,
+  isAuthorized?: (author: string) => boolean,
+): ApprovalDecision | null {
   let latest: ApprovalDecision | null = null;
   for (const c of comments) {
     if (c.id <= afterCommentId) continue;
     if (c.body.includes(PLAN_MARKER) || c.body.includes(STATUS_MARKER)) continue;
-    const m = c.body.match(COMMAND_RE);
-    if (!m) continue;
-    const verb = m[1]?.toLowerCase();
-    if (verb !== "approve" && verb !== "reject") continue;
+    const parsed = parseDecisionComment(c.body);
+    if (!parsed) continue;
+    if (isAuthorized && !isAuthorized(c.author)) continue;
     if (!latest || c.id > latest.commentId) {
-      latest = { decision: verb === "approve" ? "approved" : "rejected", reason: (m[2] ?? "").trim(), commentId: c.id };
+      latest = { decision: parsed.verb === "approve" ? "approved" : "rejected", reason: parsed.reason, commentId: c.id };
     }
   }
   return latest;
@@ -60,6 +78,7 @@ export function resolveGitHubToken(): string {
 
 export class Forge {
   private octokit: Octokit;
+  private collaboratorCache = new Map<string, boolean>();
 
   constructor(
     public owner: string,
@@ -103,6 +122,28 @@ export class Forge {
       author: c.user?.login ?? "unknown",
       createdAt: c.created_at,
     }));
+  }
+
+  /**
+   * Whether `username` is a repo collaborator (GitHub API). Definitive results
+   * (204 collaborator / 404 not) are cached per login; indeterminate errors
+   * (auth/network/server) fail closed — not authorized — and are not cached.
+   */
+  async isCollaborator(username: string): Promise<boolean> {
+    const key = username.toLowerCase();
+    const cached = this.collaboratorCache.get(key);
+    if (cached !== undefined) return cached;
+    try {
+      await this.octokit.repos.checkCollaborator({ owner: this.owner, repo: this.name, username });
+      this.collaboratorCache.set(key, true);
+      return true;
+    } catch (err) {
+      if ((err as { status?: number }).status === 404) {
+        this.collaboratorCache.set(key, false);
+        return false;
+      }
+      return false;
+    }
   }
 
   async comment(issue: number, body: string): Promise<number> {

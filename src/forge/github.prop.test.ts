@@ -12,7 +12,10 @@ interface GenComment {
   reason: string;
   prose: string;
   marker: string;
+  author: string;
 }
+
+const AUTHORS = ["alice", "bob", "carol", "human"] as const;
 
 // Reasons must stay single-line: COMMAND_RE's (.*)$ with the m flag stops at JS
 // line terminators. Markers are excluded so a decision body is never skipped as
@@ -28,6 +31,7 @@ const commentArb: fc.Arbitrary<GenComment> = fc.record({
   reason: reasonArb,
   prose: proseArb,
   marker: fc.constantFrom(PLAN_MARKER, STATUS_MARKER),
+  author: fc.constantFrom(...AUTHORS),
 });
 
 // Unique ids are required for permutation invariance.
@@ -39,7 +43,7 @@ function render(c: GenComment): IssueComment {
   else if (c.kind === "reject") body = `/homonculus reject ${c.reason}`;
   else if (c.kind === "marked") body = `${c.marker}\n/homonculus approve ${c.reason}`;
   else body = c.prose;
-  return { id: c.id, body, author: "human", createdAt: new Date().toISOString() };
+  return { id: c.id, body, author: c.author, createdAt: new Date().toISOString() };
 }
 
 function renderAll(cs: GenComment[]): IssueComment[] {
@@ -88,7 +92,7 @@ describe("findDecision (property)", () => {
     fc.assert(
       fc.property(commentsArb, fc.constantFrom<"approve" | "reject">("approve", "reject"), (cs, verb) => {
         const newId = Math.max(PLAN_ID, ...cs.map((c) => c.id)) + 1;
-        const extra: GenComment = { id: newId, kind: verb, reason: "final say", prose: "", marker: PLAN_MARKER };
+        const extra: GenComment = { id: newId, kind: verb, reason: "final say", prose: "", marker: PLAN_MARKER, author: "human" };
         const expected: ApprovalDecision = {
           decision: verb === "approve" ? "approved" : "rejected",
           reason: "final say",
@@ -113,6 +117,52 @@ describe("findDecision (property)", () => {
         expect(after).toEqual(before);
       }),
       { numRuns: 500, seed: 44 },
+    );
+  });
+});
+
+/** Independent oracle: the latest qualifying decision from an authorized author. */
+function authorizedOracle(cs: GenComment[], authorized: Set<string>): ApprovalDecision | null {
+  let best: GenComment | null = null;
+  for (const c of cs) {
+    if ((c.kind === "approve" || c.kind === "reject") && c.id > PLAN_ID && authorized.has(c.author)) {
+      if (!best || c.id > best.id) best = c;
+    }
+  }
+  if (!best) return null;
+  return { decision: best.kind === "approve" ? "approved" : "rejected", reason: best.reason.trim(), commentId: best.id };
+}
+
+describe("findDecision authorization (property)", () => {
+  const authorizedArb = fc.subarray([...AUTHORS]).map((as) => new Set(as));
+
+  it("equals the latest authorized decision over arbitrary comments and author sets", () => {
+    fc.assert(
+      fc.property(commentsArb, authorizedArb, (cs, authorized) => {
+        expect(findDecision(renderAll(cs), PLAN_ID, (a) => authorized.has(a))).toEqual(authorizedOracle(cs, authorized));
+      }),
+      { numRuns: 500, seed: 45 },
+    );
+  });
+
+  it("no unauthorized author ever produces the winning decision", () => {
+    fc.assert(
+      fc.property(commentsArb, authorizedArb, (cs, authorized) => {
+        const d = findDecision(renderAll(cs), PLAN_ID, (a) => authorized.has(a));
+        if (!d) return;
+        const winner = cs.find((c) => c.id === d.commentId);
+        expect(winner !== undefined && authorized.has(winner.author)).toBe(true);
+      }),
+      { numRuns: 500, seed: 46 },
+    );
+  });
+
+  it("an empty authorized set never yields a decision", () => {
+    fc.assert(
+      fc.property(commentsArb, (cs) => {
+        expect(findDecision(renderAll(cs), PLAN_ID, () => false)).toBeNull();
+      }),
+      { numRuns: 200, seed: 47 },
     );
   });
 });
