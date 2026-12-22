@@ -272,4 +272,88 @@ describe("statusCommand", () => {
     expect(homeLineCount()).toBe(1);
     expect(output()).toContain("no items yet");
   });
+
+  it("prints the exact item projection as JSON", () => {
+    seedStore();
+    statusCommand(undefined, { cwd: home, json: true });
+
+    expect(writes).toHaveLength(1);
+    expect(output()).not.toContain("factory home");
+    const parsed = JSON.parse(output());
+    expect(Array.isArray(parsed)).toBe(true);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]).toEqual({
+      repo: "o/r",
+      issue: 5,
+      state: "queued",
+      title: "some title",
+      prUrl: null,
+      fixCycles: 0,
+      reviewCycles: 0,
+    });
+    expect(Object.keys(parsed[0])).toEqual(["repo", "issue", "state", "title", "prUrl", "fixCycles", "reviewCycles"]);
+  });
+
+  it("prints a single-issue JSON result as an array", () => {
+    seedStore();
+    statusCommand("5", { cwd: home, json: true });
+
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(output())).toEqual([
+      {
+        repo: "o/r",
+        issue: 5,
+        state: "queued",
+        title: "some title",
+        prUrl: null,
+        fixCycles: 0,
+        reviewCycles: 0,
+      },
+    ]);
+  });
+
+  it("prints only an empty JSON array for empty and unmatched results", () => {
+    statusCommand(undefined, { cwd: home, json: true });
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(output())).toEqual([]);
+    expect(output()).not.toContain("factory home");
+    expect(output()).not.toContain("no items yet");
+
+    writes = [];
+    seedStore();
+    statusCommand("999", { cwd: home, json: true });
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(output())).toEqual([]);
+    expect(output()).not.toContain("factory home");
+    expect(output()).not.toContain("no items yet");
+  });
+
+  it("passes through non-null JSON fields", () => {
+    seedStore();
+    const store = new Store(path.join(home, "state.db"));
+    try {
+      store.patchItem("o/r", 5, {
+        prUrl: "https://github.com/o/r/pull/1",
+        fixCycles: 2,
+        reviewCycles: 1,
+        state: "verify",
+      });
+    } finally {
+      store.close();
+    }
+
+    statusCommand(undefined, { cwd: home, json: true });
+
+    expect(JSON.parse(output())).toEqual([
+      {
+        repo: "o/r",
+        issue: 5,
+        state: "verify",
+        title: "some title",
+        prUrl: "https://github.com/o/r/pull/1",
+        fixCycles: 2,
+        reviewCycles: 1,
+      },
+    ]);
+  });
 });
