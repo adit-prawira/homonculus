@@ -80,52 +80,65 @@ export async function prStation(ctx: StationContext): Promise<StationResult> {
   const spec = readArtifactJson<SpecOutput>(ctx, "spec.json");
 
   // Contamination guard: VERIFY/VERIFY-BEHAVIOR run real commands in the worktree
-  // and can dirty source after EXECUTE. Restore the execute baseline before committing.
+  // and can dirty source (or even commit) after EXECUTE. Restore the execute baseline
+  // before committing so the PR ships exactly the execute changes.
   const savedSnapshot = readArtifact(ctx, "execute.snapshot");
   const executePatch = artifactPath(ctx, "execute.patch");
   const executeBase = readArtifact(ctx, "execute.base");
   const executeTree = readArtifact(ctx, "execute.tree");
-  if (
-    savedSnapshot === null ||
-    !fs.existsSync(executePatch) ||
-    executeBase === null ||
-    executeTree === null
-  ) {
-    log.warn("pr: execute baseline missing or incomplete; refusing to commit without contamination protection");
+  const present = [savedSnapshot !== null, fs.existsSync(executePatch), executeBase !== null, executeTree !== null];
+  const hasBaseline = present.every(Boolean);
+  // Legacy items (created before the guard) have no baseline: skip the guard rather than
+  // fail. A PARTIAL baseline is corruption, not a legacy item.
+  if (!hasBaseline && present.some(Boolean)) {
     return { outcome: "error", detail: "execute baseline missing or incomplete before PR commit" };
   }
 
   const worktreeClean = (): boolean => git(["status", "--porcelain"], ctx.worktree) === "";
   const headTree = (): string => git(["rev-parse", "HEAD^{tree}"], ctx.worktree);
-  const alreadyCommitted = headTree() === executeTree && worktreeClean();
-  if (!alreadyCommitted && (
-    git(["rev-parse", "HEAD"], ctx.worktree) !== executeBase ||
-    worktreeSnapshot(ctx.worktree) !== savedSnapshot
-  )) {
-    log.warn("pr: worktree or HEAD contaminated after EXECUTE; restoring from execute.patch");
+  const restore = (when: string): StationResult | null => {
     try {
-      restoreWorktree(ctx.worktree, executePatch, executeBase);
+      restoreWorktree(ctx.worktree, executePatch, executeBase!);
     } catch (err) {
-      return { outcome: "error", detail: `worktree restore failed before PR commit: ${(err as Error).message}` };
+      return { outcome: "error", detail: `worktree restore failed ${when}: ${(err as Error).message}` };
     }
+    return null;
+  };
+
+  if (hasBaseline) {
+    // History conservation: the PR must be exactly one commit on top of the execute base.
+    // A matching final TREE is not sufficient — a later station could commit contamination
+    // and net it to zero, leaking it into pushed history. Reset to the base commit and
+    // re-apply the execute patch whenever HEAD or the worktree diverged from the baseline.
     if (
       git(["rev-parse", "HEAD"], ctx.worktree) !== executeBase ||
       worktreeSnapshot(ctx.worktree) !== savedSnapshot
     ) {
-      return { outcome: "error", detail: "worktree restore failed before PR commit: snapshot mismatch after restore" };
+      log.warn("pr: worktree or HEAD contaminated after EXECUTE; restoring from execute.patch");
+      const failed = restore("before PR commit");
+      if (failed) return failed;
+      if (
+        git(["rev-parse", "HEAD"], ctx.worktree) !== executeBase ||
+        worktreeSnapshot(ctx.worktree) !== savedSnapshot
+      ) {
+        return { outcome: "error", detail: "worktree restore failed before PR commit: snapshot mismatch after restore" };
+      }
     }
   }
 
   const sha = commitAll(ctx.worktree, `${plan.title}\n\nRefs #${ctx.issue}`);
-  // A pre-commit hook can stage or commit changes after the pre-commit snapshot.
-  // Check the resulting commit and worktree before anything is pushed.
-  if (headTree() !== executeTree || !worktreeClean()) {
-    try {
-      restoreWorktree(ctx.worktree, executePatch, executeBase);
-    } catch (err) {
-      return { outcome: "error", detail: `worktree restore failed after PR commit: ${(err as Error).message}` };
+  if (hasBaseline && sha !== null) {
+    // A pre-commit hook can stage or commit contamination. Verify the result is exactly
+    // one commit on the execute base with the execute tree — parentage, not just the tree.
+    if (
+      git(["rev-parse", "HEAD^"], ctx.worktree) !== executeBase ||
+      headTree() !== executeTree ||
+      !worktreeClean()
+    ) {
+      const failed = restore("after PR commit");
+      if (failed) return failed;
+      return { outcome: "error", detail: "worktree changed during PR commit; refusing to push unverified changes" };
     }
-    return { outcome: "error", detail: "worktree changed during PR commit; refusing to push unverified changes" };
   }
   const ahead = Number(git(["rev-list", "--count", `origin/${ctx.baseBranch}..HEAD`], ctx.worktree));
   if (!sha && ahead === 0) {

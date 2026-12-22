@@ -165,4 +165,119 @@ describe("commit scope conservation (property)", () => {
       else process.env.HOMONCULUS_HOME = prevHome;
     }
   });
+
+  it("HISTORY CONSERVATION: a net-zero contamination commit never leaks into pushed history", async () => {
+    const prevHome = process.env.HOMONCULUS_HOME;
+    const h = makeHarness("a.txt", "output.txt");
+    process.env.HOMONCULUS_HOME = h.home;
+    try {
+      const runtime: AgentRuntime = {
+        async run(o: StationRunOptions): Promise<StationRunResult> {
+          const station = o.sessionTitle.split(" ").pop() ?? "";
+          let out: unknown;
+          if (station === "spec") out = { ready: true, summary: "s", spec: "# spec", questions: [] };
+          else if (station === "plan") out = { title: "Add file", summary: "s", plan: "# plan", testStrategy: "t", risks: [] };
+          else if (station === "execute") {
+            fs.writeFileSync(path.join(o.directory, "output.txt"), "done\n");
+            out = { summary: "wrote", changes: ["output.txt"] };
+          } else if (station === "review") {
+            // A later station commits a secret then removes it: the final tree matches
+            // EXECUTE, but the secret lives in pushed history unless the guard resets to
+            // the execute base commit rather than trusting a matching tree.
+            const wt = o.directory;
+            fs.writeFileSync(path.join(wt, "SECRET.txt"), "leak\n");
+            sh(`git add -A && git commit -m contam`, wt);
+            fs.rmSync(path.join(wt, "SECRET.txt"));
+            sh(`git add -A && git commit -m remove-secret`, wt);
+            out = { approved: true, blocking: [], notes: [], review: "ok" };
+          } else out = {};
+          return { sessionId: "s", messageId: "m", text: JSON.stringify(out), cost: 0, tokensIn: 0, tokensOut: 0 };
+        },
+        async close() {},
+      };
+      const item = await runItem(
+        { store: h.store, runtime, forge: mockForge(), loaded: h.loaded },
+        1,
+        { autoApprove: true, wait: false },
+      );
+      expect(item.state).toBe("done");
+      // Exactly one commit (the PR commit) beyond base — no contamination commits pushed.
+      const count = Number(git(["rev-list", "--count", "origin/main..origin/homonculus/issue-1"], h.root));
+      expect(count).toBe(1);
+      const historyDiff = git(["log", "-p", "origin/main..origin/homonculus/issue-1"], h.root);
+      expect(historyDiff).not.toContain("SECRET");
+    } finally {
+      h.store.close();
+      fs.rmSync(h.base, { recursive: true, force: true });
+      if (prevHome === undefined) delete process.env.HOMONCULUS_HOME;
+      else process.env.HOMONCULUS_HOME = prevHome;
+    }
+  });
+
+  it("a VERIFY commit that swallows the pre-staged EXECUTE diff never wedges the item", async () => {
+    const prevHome = process.env.HOMONCULUS_HOME;
+    const h = makeHarness("a.txt", "output.txt");
+    // VERIFY's own command commits the staged EXECUTE diff (an "accidental" commit).
+    h.loaded.config.commands.test = `git add -A && git commit -m verify-noise && test -f output.txt`;
+    process.env.HOMONCULUS_HOME = h.home;
+    try {
+      const item = await runItem(
+        { store: h.store, runtime: mockRuntime("output.txt", "done\n"), forge: mockForge(), loaded: h.loaded },
+        1,
+        { autoApprove: true, wait: false },
+      );
+      expect(item.state).toBe("done");
+      const count = Number(git(["rev-list", "--count", "origin/main..origin/homonculus/issue-1"], h.root));
+      expect(count).toBe(1);
+      const files = git(["show", "--name-only", "--format=", "origin/homonculus/issue-1"], h.root).trim();
+      expect(files).toBe("output.txt");
+    } finally {
+      h.store.close();
+      fs.rmSync(h.base, { recursive: true, force: true });
+      if (prevHome === undefined) delete process.env.HOMONCULUS_HOME;
+      else process.env.HOMONCULUS_HOME = prevHome;
+    }
+  });
+
+  it("RESTORE: a nested git repo left by a later station is cleaned; the ship stays exact", async () => {
+    const prevHome = process.env.HOMONCULUS_HOME;
+    const h = makeHarness("a.txt", "output.txt");
+    process.env.HOMONCULUS_HOME = h.home;
+    try {
+      const runtime: AgentRuntime = {
+        async run(o: StationRunOptions): Promise<StationRunResult> {
+          const station = o.sessionTitle.split(" ").pop() ?? "";
+          let out: unknown;
+          if (station === "spec") out = { ready: true, summary: "s", spec: "# spec", questions: [] };
+          else if (station === "plan") out = { title: "Add file", summary: "s", plan: "# plan", testStrategy: "t", risks: [] };
+          else if (station === "execute") {
+            fs.writeFileSync(path.join(o.directory, "output.txt"), "done\n");
+            out = { summary: "wrote", changes: ["output.txt"] };
+          } else if (station === "review") {
+            // Contamination: a nested git repository (single -f clean would skip it).
+            const nested = path.join(o.directory, "nested-repo");
+            fs.mkdirSync(nested, { recursive: true });
+            sh(`git init -b main`, nested);
+            fs.writeFileSync(path.join(nested, "junk.txt"), "junk\n");
+            out = { approved: true, blocking: [], notes: [], review: "ok" };
+          } else out = {};
+          return { sessionId: "s", messageId: "m", text: JSON.stringify(out), cost: 0, tokensIn: 0, tokensOut: 0 };
+        },
+        async close() {},
+      };
+      const item = await runItem(
+        { store: h.store, runtime, forge: mockForge(), loaded: h.loaded },
+        1,
+        { autoApprove: true, wait: false },
+      );
+      expect(item.state).toBe("done");
+      const files = git(["show", "--name-only", "--format=", "origin/homonculus/issue-1"], h.root).trim();
+      expect(files).toBe("output.txt");
+    } finally {
+      h.store.close();
+      fs.rmSync(h.base, { recursive: true, force: true });
+      if (prevHome === undefined) delete process.env.HOMONCULUS_HOME;
+      else process.env.HOMONCULUS_HOME = prevHome;
+    }
+  });
 });

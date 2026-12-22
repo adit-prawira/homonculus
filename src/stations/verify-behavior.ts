@@ -89,21 +89,31 @@ export async function verifyBehaviorStation(ctx: StationContext): Promise<Statio
     }
   }
 
-  // PR-time contamination recovery restores the worktree to the EXECUTE patch.
-  // Preserve accepted worktree-only proofs in the item artifact directory first.
+  // PR-time contamination recovery restores the worktree to the EXECUTE patch, which would
+  // delete worktree-only proofs. Preserve accepted proofs into a dedicated artifact subdir
+  // (never clobbering factory artifacts like execute.patch/plan.json, never EISDIR on a
+  // directory, no stale proofs across cycles) and point Evidence at the preserved copies so
+  // they survive restoration. Handles worktree-relative, absolute, and canonical-realpath
+  // sources (e.g. a symlinked home) uniformly.
+  const preservedArtifacts: string[] = [];
   if (verdict === "verified") {
+    const proofDir = nodePath.join(ctx.artifacts, "behavior-proof");
+    fs.rmSync(proofDir, { recursive: true, force: true });
+    fs.mkdirSync(proofDir, { recursive: true });
+    const artifactsReal = fs.realpathSync(ctx.artifacts);
+    let i = 0;
     for (const artifact of claimed) {
-      const worktreeFile = nodePath.isAbsolute(artifact)
-        ? artifact
-        : nodePath.resolve(ctx.worktree, artifact);
-      if (!isFile(worktreeFile)) continue;
-
-      const relative = nodePath.relative(ctx.worktree, worktreeFile);
-      if (nodePath.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${nodePath.sep}`)) continue;
-      if (!nodePath.isAbsolute(artifact) && isFile(nodePath.resolve(ctx.artifacts, artifact))) continue;
-      const preserved = nodePath.join(ctx.artifacts, relative);
-      fs.mkdirSync(nodePath.dirname(preserved), { recursive: true });
-      fs.copyFileSync(worktreeFile, preserved);
+      const src = nodePath.isAbsolute(artifact) ? artifact : nodePath.resolve(ctx.worktree, artifact);
+      if (!isFile(src)) continue;
+      const srcReal = fs.realpathSync(src);
+      // Already inside the artifact dir: it survives PR restoration; keep it as-is.
+      if (srcReal === artifactsReal || srcReal.startsWith(artifactsReal + nodePath.sep)) {
+        preservedArtifacts.push(srcReal);
+        continue;
+      }
+      const dest = nodePath.join(proofDir, `${i++}-${nodePath.basename(srcReal)}`);
+      fs.copyFileSync(srcReal, dest);
+      preservedArtifacts.push(dest);
     }
   }
 
@@ -113,7 +123,7 @@ export async function verifyBehaviorStation(ctx: StationContext): Promise<Statio
     rung: 5,
     verdict,
     summary,
-    artifacts: [behaviorFile, ...claimed],
+    artifacts: [behaviorFile, ...(verdict === "verified" ? preservedArtifacts : claimed)],
     ...(output.proof ? { proof: output.proof } : {}),
   };
 
