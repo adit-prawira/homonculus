@@ -90,6 +90,54 @@ describe("worktree restore round-trip (property)", () => {
     );
   }, 60_000);
 
+  it("empty patch restores pristine HEAD when EXECUTE produced no changes", () => {
+    const root = makeRepo();
+    try {
+      // No edits: the captured patch must be empty (precondition lock).
+      const before = worktreeSnapshot(root);
+      const patchFile = path.join(root, "..", "changes.patch");
+      const patch = capturePatch(root);
+      expect(patch.length).toBe(0);
+      fs.writeFileSync(patchFile, patch);
+
+      // Contaminate: stray untracked file + overwrite a tracked file.
+      fs.writeFileSync(path.join(root, "stray.txt"), "junk\n");
+      fs.writeFileSync(path.join(root, "a.txt"), "contaminated\n");
+
+      restoreWorktree(root, patchFile);
+      expect(worktreeSnapshot(root)).toBe(before);
+      expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("a\n");
+      expect(fs.existsSync(path.join(root, "stray.txt"))).toBe(false);
+      expect(gitQuiet(["status", "--porcelain"], root)).toBe("");
+    } finally {
+      fs.rmSync(path.join(root, ".."), { recursive: true, force: true });
+    }
+  });
+
+  it("removes stray files exposed by an EXECUTE .gitignore change", () => {
+    const root = makeRepo();
+    try {
+      fs.writeFileSync(path.join(root, ".gitignore"), "snapshots/\n");
+      sh(`git add .gitignore && git commit -m ignore-snapshots`, root);
+      fs.writeFileSync(path.join(root, ".gitignore"), "");
+      fs.writeFileSync(path.join(root, "output.txt"), "execute\n");
+      sh("git add -A", root);
+      const before = worktreeSnapshot(root);
+      const patchFile = path.join(root, "..", "changes.patch");
+      fs.writeFileSync(patchFile, capturePatch(root));
+
+      fs.mkdirSync(path.join(root, "snapshots"), { recursive: true });
+      fs.writeFileSync(path.join(root, "snapshots", "stray.txt"), "contamination\n");
+      restoreWorktree(root, patchFile);
+
+      expect(worktreeSnapshot(root)).toBe(before);
+      expect(fs.readFileSync(path.join(root, "output.txt"), "utf8")).toBe("execute\n");
+      expect(fs.existsSync(path.join(root, "snapshots", "stray.txt"))).toBe(false);
+    } finally {
+      fs.rmSync(path.join(root, ".."), { recursive: true, force: true });
+    }
+  });
+
   it("locks the original incident: a single new file round-trips (trimmed capture corrupted this patch)", () => {
     const root = makeRepo();
     try {

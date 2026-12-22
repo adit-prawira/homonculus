@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import nodePath from "node:path";
 import type { Evidence } from "../pipeline/confidence.js";
 import { log } from "../util/log.js";
 import { behaviorPrompt, VERIFY_BEHAVIOR_SYSTEM } from "./prompts.js";
@@ -11,6 +13,14 @@ import {
   type StationResult,
 } from "./types.js";
 import { discoverVerificationSkill } from "./verification-skill.js";
+
+function isFile(file: string): boolean {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
 
 /**
  * VERIFY-BEHAVIOR drives the real app via the repo's verification skill (rung 5).
@@ -57,24 +67,58 @@ export async function verifyBehaviorStation(ctx: StationContext): Promise<Statio
     behaviorOutputSchema,
   );
 
-  // Anti-gaming: a "verified" claim with no captured evidence is not a pass.
+  // Anti-gaming: a "verified" claim needs at least one captured artifact, and every
+  // claimed artifact must actually exist (relative paths resolve against the artifacts
+  // dir the prompt names, or the worktree; absolute paths are checked as-is).
+  const claimed = output.evidence.map((e) => e.artifact).filter((a): a is string => !!a);
   let verdict = output.verdict;
-  if (verdict === "verified" && output.evidence.length === 0) {
-    verdict = "inconclusive";
+  let summary = output.summary;
+  if (verdict === "verified") {
+    const present = (a: string): boolean =>
+      nodePath.isAbsolute(a)
+        ? isFile(a)
+        : isFile(nodePath.join(ctx.artifacts, a)) || isFile(nodePath.join(ctx.worktree, a));
+    const missing = claimed.filter((a) => !present(a));
+    if (output.evidence.length === 0 || claimed.length === 0 || missing.length > 0) {
+      verdict = "inconclusive";
+      const reason = missing.length > 0
+        ? `claimed artifact(s) missing: ${missing.join(", ")}`
+        : "no evidence entry carries a captured artifact path";
+      summary = `${output.summary} — downgraded: ${reason}`;
+      log.warn(`verify_behavior: ${reason}`);
+    }
   }
 
-  const artifacts = output.evidence.map((e) => e.artifact).filter((a): a is string => !!a);
+  // PR-time contamination recovery restores the worktree to the EXECUTE patch.
+  // Preserve accepted worktree-only proofs in the item artifact directory first.
+  if (verdict === "verified") {
+    for (const artifact of claimed) {
+      const worktreeFile = nodePath.isAbsolute(artifact)
+        ? artifact
+        : nodePath.resolve(ctx.worktree, artifact);
+      if (!isFile(worktreeFile)) continue;
+
+      const relative = nodePath.relative(ctx.worktree, worktreeFile);
+      if (nodePath.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${nodePath.sep}`)) continue;
+      if (!nodePath.isAbsolute(artifact) && isFile(nodePath.resolve(ctx.artifacts, artifact))) continue;
+      const preserved = nodePath.join(ctx.artifacts, relative);
+      fs.mkdirSync(nodePath.dirname(preserved), { recursive: true });
+      fs.copyFileSync(worktreeFile, preserved);
+    }
+  }
+
+  // behavior.json stays the raw model claim; the adjudicated verdict lives in Evidence.
   const behaviorFile = writeArtifact(ctx, "behavior.json", JSON.stringify(output, null, 2));
   const evidence: Evidence = {
     rung: 5,
     verdict,
-    summary: output.summary,
-    artifacts: [behaviorFile, ...artifacts],
+    summary,
+    artifacts: [behaviorFile, ...claimed],
     ...(output.proof ? { proof: output.proof } : {}),
   };
 
   log.step("verify_behavior", `${verdict} (drove ${output.featuresDriven.length} feature(s))`);
-  if (verdict === "verified") return { outcome: "ok", detail: output.summary, session, evidence };
-  if (verdict === "not_verified") return { outcome: "fix", detail: output.summary, session, evidence };
-  return { outcome: required ? "inconclusive" : "ok", detail: output.summary, session, evidence };
+  if (verdict === "verified") return { outcome: "ok", detail: summary, session, evidence };
+  if (verdict === "not_verified") return { outcome: "fix", detail: summary, session, evidence };
+  return { outcome: required ? "inconclusive" : "ok", detail: summary, session, evidence };
 }

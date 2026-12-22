@@ -76,7 +76,14 @@ function harness(configOver: Record<string, unknown> = {}, withVerificationSkill
 }
 
 /** Mock runtime: returns station-appropriate JSON; execute writes a real file. */
-function mockRuntime(opts: { executeWrites?: boolean } = {}): AgentRuntime {
+function mockRuntime(
+  opts: {
+    executeWrites?: boolean;
+    proofInWorktree?: boolean;
+    onBehavior?: (worktree: string, artifactsDir: string) => void;
+    onReview?: (worktree: string) => void;
+  } = {},
+): AgentRuntime {
   return {
     async run(o: StationRunOptions): Promise<StationRunResult> {
       const station = o.sessionTitle.split(" ").pop() ?? "";
@@ -89,8 +96,16 @@ function mockRuntime(opts: { executeWrites?: boolean } = {}): AgentRuntime {
         if (opts.executeWrites !== false) fs.writeFileSync(path.join(o.directory, "output.txt"), "done\n");
         out = { summary: "wrote output.txt", changes: ["output.txt"] };
       } else if (station === "review") {
+        opts.onReview?.(o.directory);
         out = { approved: true, blocking: [], notes: [], review: "looks good" };
       } else if (station === "verify_behavior") {
+        // The artifact-existence floor requires the claimed proof file to really exist.
+        const dir = o.prompt.match(/Write proof artifacts into: (.+)/)?.[1]?.trim();
+        if (!dir) throw new Error("mock: behavior prompt lacks artifacts dir line");
+        const proofDir = opts.proofInWorktree ? o.directory : dir;
+        fs.mkdirSync(proofDir, { recursive: true });
+        fs.writeFileSync(path.join(proofDir, "behavior-proof.txt"), "proof\n");
+        opts.onBehavior?.(o.directory, dir);
         out = {
           verdict: "verified",
           summary: "drove the app",
@@ -279,6 +294,214 @@ describe("factory end-to-end (local git, mock runtime/forge)", () => {
     expect(trail).toContain("verify_behavior");
     expect(trail.split("\n")[0]).toBe("ts\tphase\tdecision\twhy\tevidence\tresult");
   });
+
+  it("acceptance: behavior-station dirt is restored out; the commit ships exactly the execute changes", async () => {
+    const h = harness({}, true);
+    active = h;
+    const forge = mockForge();
+    const item = await runItem(
+      {
+        store: h.store,
+        runtime: mockRuntime({
+          onBehavior: (worktree) => {
+            fs.appendFileSync(path.join(worktree, "README.md"), "behavior-dirt\n");
+            fs.writeFileSync(path.join(worktree, "stray.txt"), "junk\n");
+          },
+        }),
+        forge,
+        loaded: h.loaded,
+      },
+      60,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state, item.error ?? "no error detail").toBe("done");
+    const files = git(["show", "--name-only", "--format=", "origin/homonculus/issue-60"], h.root).trim();
+    expect(files).toBe("output.txt");
+    expect(fs.existsSync(path.join(item.worktree!, "stray.txt"))).toBe(false);
+    expect(fs.readFileSync(path.join(item.worktree!, "README.md"), "utf8")).toBe("# target\n");
+    const behavior = h.store.evidence("acme/widget", 60).find((e) => e.station === "verify_behavior");
+    expect(behavior?.rung).toBe(5);
+    expect(behavior?.verdict).toBe("verified");
+  });
+
+  it("preserves verified worktree-relative proof files outside the restored worktree", async () => {
+    const h = harness({}, true);
+    active = h;
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime({ proofInWorktree: true }), forge: mockForge(), loaded: h.loaded },
+      65,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state, item.error ?? "no error detail").toBe("done");
+    expect(fs.existsSync(path.join(item.worktree!, "behavior-proof.txt"))).toBe(false);
+    expect(fs.readFileSync(
+      path.join(h.home, "items", "acme-widget", "65", "behavior-proof.txt"),
+      "utf8",
+    )).toBe("proof\n");
+    const behavior = h.store.evidence("acme/widget", 65).find((e) => e.station === "verify_behavior");
+    expect(behavior?.verdict).toBe("verified");
+  });
+
+  it("VERIFY-station dirt is restored out; commit scope is conserved", async () => {
+    const h = harness({
+      commands: { test: "test -f output.txt && echo verify-dirt >> README.md && echo stray > stray-verify.txt" },
+    });
+    active = h;
+    const forge = mockForge();
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
+      61,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state, item.error ?? "no error detail").toBe("done");
+    const files = git(["show", "--name-only", "--format=", "origin/homonculus/issue-61"], h.root).trim();
+    expect(files).toBe("output.txt");
+    expect(fs.existsSync(path.join(item.worktree!, "stray-verify.txt"))).toBe(false);
+    expect(fs.readFileSync(path.join(item.worktree!, "README.md"), "utf8")).toBe("# target\n");
+  });
+
+  it("fix-cycle EXECUTE starts from its prior baseline, not earlier VERIFY contamination", async () => {
+    const h = harness();
+    active = h;
+    const marker = path.join(h.home, "verify-ran-once");
+    const item = await runItem(
+      {
+        store: h.store,
+        runtime: mockRuntime(),
+        forge: mockForge(),
+        loaded: {
+          ...h.loaded,
+          config: parseConfig({
+            ...h.loaded.config,
+            commands: {
+              test: `if [ ! -f "${marker}" ]; then touch "${marker}"; echo verify-dirt >> README.md; echo stray > stray-fix.txt; exit 1; fi; test -f output.txt`,
+            },
+            verify: { maxFixCycles: 1 },
+          }),
+        },
+      },
+      68,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state, item.error ?? "no error detail").toBe("done");
+    expect(git(["show", "--name-only", "--format=", "origin/homonculus/issue-68"], h.root).trim()).toBe("output.txt");
+    expect(fs.readFileSync(path.join(item.worktree!, "README.md"), "utf8")).toBe("# target\n");
+    expect(fs.existsSync(path.join(item.worktree!, "stray-fix.txt"))).toBe(false);
+  });
+
+  it("empty execute plus later dirt fails with 'No changes to ship', never commits dirt", async () => {
+    const h = harness({ commands: { test: "echo verify-dirt >> README.md" } });
+    active = h;
+    const forge = mockForge();
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime({ executeWrites: false }), forge, loaded: h.loaded },
+      62,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("failed");
+    expect(item.error).toMatch(/No changes to ship/);
+    expect(forge.prs).toHaveLength(0);
+    expect(fs.readFileSync(path.join(item.worktree!, "README.md"), "utf8")).toBe("# target\n");
+  });
+
+  it("later station commits are removed before the PR commit", async () => {
+    const h = harness({}, true);
+    active = h;
+    const item = await runItem(
+      {
+        store: h.store,
+        runtime: mockRuntime({
+          onReview: (worktree) => {
+            fs.appendFileSync(path.join(worktree, "README.md"), "committed verify dirt\n");
+            fs.writeFileSync(path.join(worktree, "stray-commit.txt"), "junk\n");
+            git(["add", "README.md", "stray-commit.txt"], worktree);
+            git(["commit", "-m", "verify contamination"], worktree);
+          },
+        }),
+        forge: mockForge(),
+        loaded: h.loaded,
+      },
+      66,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state, item.error ?? "no error detail").toBe("done");
+    expect(git(["show", "--name-only", "--format=", "origin/homonculus/issue-66"], h.root).trim()).toBe("output.txt");
+    expect(fs.readFileSync(path.join(item.worktree!, "README.md"), "utf8")).toBe("# target\n");
+    expect(fs.existsSync(path.join(item.worktree!, "stray-commit.txt"))).toBe(false);
+  });
+
+  it("does not push changes introduced by a pre-commit hook", async () => {
+    const h = harness({}, true);
+    active = h;
+    const hook = path.join(h.root, ".git", "hooks", "pre-commit");
+    fs.writeFileSync(
+      hook,
+      "#!/bin/sh\nprintf 'hook dirt\\n' >> README.md\nprintf 'junk\\n' > stray-hook.txt\ngit add README.md stray-hook.txt\n",
+    );
+    fs.chmodSync(hook, 0o755);
+    const forge = mockForge();
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
+      67,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("failed");
+    expect(item.error).toMatch(/changed during PR commit/);
+    expect(forge.prs).toHaveLength(0);
+    expect(git(["branch", "-r"], h.root)).not.toContain("homonculus/issue-67");
+  });
+
+  it("a corrupted execute.patch fails the item instead of shipping unrestored dirt", async () => {
+    const h = harness({}, true);
+    active = h;
+    const forge = mockForge();
+    const item = await runItem(
+      {
+        store: h.store,
+        runtime: mockRuntime({
+          onBehavior: (worktree, artifactsDir) => {
+            fs.appendFileSync(path.join(worktree, "README.md"), "behavior-dirt\n");
+            fs.writeFileSync(path.join(artifactsDir, "execute.patch"), "not a patch");
+          },
+        }),
+        forge,
+        loaded: h.loaded,
+      },
+      63,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("failed");
+    expect(item.error).toMatch(/worktree restore failed before PR commit/);
+    expect(forge.prs).toHaveLength(0);
+    expect(git(["branch", "-r"], h.root)).not.toContain("homonculus/issue-63");
+  });
+
+  it.each(["execute.snapshot", "execute.patch", "execute.base", "execute.tree"])(
+    "fails closed when the %s baseline artifact is missing",
+    async (baselineFile) => {
+      const h = harness({}, true);
+      active = h;
+      const forge = mockForge();
+      const item = await runItem(
+        {
+          store: h.store,
+          runtime: mockRuntime({
+            onBehavior: (_worktree, artifactsDir) => {
+              fs.rmSync(path.join(artifactsDir, baselineFile), { force: true });
+            },
+          }),
+          forge,
+          loaded: h.loaded,
+        },
+        64,
+        { autoApprove: true, wait: false },
+      );
+      expect(item.state).toBe("failed");
+      expect(item.error).toMatch(/execute baseline missing or incomplete/);
+      expect(forge.prs).toHaveLength(0);
+      expect(git(["branch", "-r"], h.root)).not.toContain("homonculus/issue-64");
+    },
+  );
 
   it("required behavioral verification without a skill escalates to needs_human", async () => {
     const h = harness({ verification: { required: true } });

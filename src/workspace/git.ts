@@ -30,7 +30,7 @@ export function git(args: string[], cwd: string): string {
 
 /** Byte-exact stdout as a Buffer: patches and binary diffs must never be UTF-8 decoded. */
 export function gitBuffer(args: string[], cwd: string): Buffer {
-  const res = spawnSync("git", args, { cwd, maxBuffer: 64 * 1024 * 1024 });
+  const res = spawnSync("git", args, { cwd, maxBuffer: 1024 * 1024 * 1024 });
   if (res.status !== 0) {
     throw new Error(`git ${args.join(" ")} failed in ${cwd}: ${(res.stderr?.toString() || "").trim()}`);
   }
