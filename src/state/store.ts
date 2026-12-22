@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
 import type { ItemState } from "../pipeline/states.js";
-import type { Evidence } from "../pipeline/confidence.js";
+import type { Evidence, RiskClass } from "../pipeline/confidence.js";
 
 export interface ItemRow {
   repo: string;
@@ -20,6 +20,8 @@ export interface ItemRow {
   setupDone: boolean;
   lastStation: string | null;
   error: string | null;
+  /** Risk class assigned by the plan-judge (Phase 3); null for legacy items. */
+  riskClass: RiskClass | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -75,6 +77,7 @@ type RawItem = {
   setup_done: number;
   last_station: string | null;
   error: string | null;
+  risk_class: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -96,6 +99,7 @@ function toItem(r: RawItem): ItemRow {
     setupDone: r.setup_done === 1,
     lastStation: r.last_station,
     error: r.error,
+    riskClass: (r.risk_class as RiskClass | null) ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -118,6 +122,7 @@ CREATE TABLE IF NOT EXISTS items (
   setup_done INTEGER NOT NULL DEFAULT 0,
   last_station TEXT,
   error TEXT,
+  risk_class TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   PRIMARY KEY (repo, issue)
@@ -174,6 +179,7 @@ export type ItemPatch = Partial<
     | "setupDone"
     | "lastStation"
     | "error"
+    | "riskClass"
   >
 >;
 
@@ -191,6 +197,7 @@ const PATCH_COLUMNS: Record<keyof ItemPatch, string> = {
   setupDone: "setup_done",
   lastStation: "last_station",
   error: "error",
+  riskClass: "risk_class",
 };
 
 export class Store {
@@ -204,6 +211,9 @@ export class Store {
     const cols = this.db.prepare("PRAGMA table_info(items)").all() as { name: string }[];
     if (!cols.some((c) => c.name === "last_station")) {
       this.db.exec("ALTER TABLE items ADD COLUMN last_station TEXT");
+    }
+    if (!cols.some((c) => c.name === "risk_class")) {
+      this.db.exec("ALTER TABLE items ADD COLUMN risk_class TEXT");
     }
   }
 

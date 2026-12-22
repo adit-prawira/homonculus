@@ -2,6 +2,7 @@ export const ITEM_STATES = [
   "queued",
   "spec",
   "plan",
+  "plan_judge",
   "awaiting_approval",
   "execute",
   "verify",
@@ -62,9 +63,13 @@ export function transition(state: ItemState, outcome: StationOutcome, budget: Cy
       return { state: "failed", stop: true, reason: "Spec station errored." };
 
     case "plan":
-      if (outcome === "ok") return { state: "execute", stop: false };
-      if (outcome === "gate") return { state: "awaiting_approval", stop: true, reason: "Plan posted; awaiting approval." };
+      if (outcome === "ok") return { state: "plan_judge", stop: false };
       return { state: "failed", stop: true, reason: "Plan station errored." };
+
+    case "plan_judge":
+      if (outcome === "ok") return { state: "execute", stop: false };
+      if (outcome === "gate") return { state: "awaiting_approval", stop: true, reason: "Plan judged; awaiting human approval." };
+      return { state: "failed", stop: true, reason: "Plan-judge station errored." };
 
     case "awaiting_approval":
       if (outcome === "approved") return { state: "execute", stop: false };

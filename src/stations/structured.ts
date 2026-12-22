@@ -104,6 +104,37 @@ export const judgeOutputSchema = z.object({
 });
 export type JudgeOutput = z.infer<typeof judgeOutputSchema>;
 
+/** Plan-judge (Phase 3): grilling + blast-radius → risk class, soundness, and probes to evidence it. */
+export const planJudgeOutputSchema = z.object({
+  /** Blast radius × reversibility → risk class. */
+  risk: z.enum(["low", "medium", "high"]),
+  /** Grilling verdict: premises hold and blind spots are addressed (no blocking concern). */
+  planSound: z.boolean(),
+  findings: z
+    .array(
+      z.object({
+        title: z.string(),
+        concern: z.string(),
+        /** How the plan addresses it, or why it blocks. */
+        resolution: z.string().default(""),
+        blocking: z.boolean().default(false),
+      }),
+    )
+    .default([]),
+  /** The one fact the plan is safe because of (blast-radius), with reversibility rationale. */
+  safetyFact: z
+    .object({
+      fact: z.string(),
+      blastRadius: z.string().default(""),
+      reversibility: z.string().default(""),
+    })
+    .optional(),
+  /** Commands the FACTORY re-runs to evidence the assessment (rung 4). Empty = no run evidence. */
+  probes: z.array(z.object({ command: z.string(), expected: z.string().default("") })).default([]),
+  summary: z.string(),
+});
+export type PlanJudgeOutput = z.infer<typeof planJudgeOutputSchema>;
+
 export class StructuredOutputError extends Error {
   constructor(message: string, public rawText: string) {
     super(message);

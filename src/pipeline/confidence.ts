@@ -12,6 +12,14 @@ export type Rung = 1 | 2 | 3 | 4 | 5;
 
 export const RUNGS: readonly Rung[] = [1, 2, 3, 4, 5];
 
+/**
+ * Risk class from blast-radius (blast radius × reversibility). Scales the evidence
+ * bar: autonomy is earned per gate by evidence scaled to risk.
+ */
+export type RiskClass = "low" | "medium" | "high";
+export const RISK_CLASSES: readonly RiskClass[] = ["low", "medium", "high"];
+export type RequiredRungPolicy = Record<RiskClass, Rung>;
+
 export interface EvidenceProof {
   command: string;
   output: string;

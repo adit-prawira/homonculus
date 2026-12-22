@@ -92,6 +92,8 @@ function mockRuntime(
         out = { ready: true, summary: "Add output", spec: "# Spec\nWrite output.txt", questions: [] };
       } else if (station === "plan") {
         out = { title: "Add output file", summary: "write a file", plan: "# Plan\nCreate output.txt", testStrategy: "test -f output.txt", risks: [] };
+      } else if (station === "plan_judge") {
+        out = { risk: "low", planSound: true, findings: [], probes: [], summary: "plan sound" };
       } else if (station === "execute") {
         if (opts.executeWrites !== false) fs.writeFileSync(path.join(o.directory, "output.txt"), "done\n");
         out = { summary: "wrote output.txt", changes: ["output.txt"] };
@@ -643,7 +645,7 @@ describe("iteration budget exhaustion escalates", () => {
     const item = await runItem(
       { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
       43,
-      { wait: false, maxIterations: 3 },
+      { wait: false, maxIterations: 4 },
     );
     expect(item.state).toBe("awaiting_approval");
     expect(forge.comments.some((c) => c.body.includes("needs human attention"))).toBe(false);
@@ -696,7 +698,7 @@ describe("iteration budget exhaustion escalates", () => {
     const runtime = adversarialMockRuntime();
     const deps = { store: h.store, runtime, forge, loaded: h.loaded };
 
-    const exhausted = await runItem(deps, 46, { autoApprove: true, wait: false, maxIterations: 7 });
+    const exhausted = await runItem(deps, 46, { autoApprove: true, wait: false, maxIterations: 8 });
     expect(exhausted.state).toBe("needs_human");
     expect(exhausted.lastStation).toBe("execute");
     expect(exhausted.reviewCycles).toBe(1);
@@ -825,6 +827,71 @@ describe("plan decision authorization (collaborator check + allowlist)", () => {
   });
 });
 
+/** Mock runtime that delegates to mockRuntime but returns a scripted plan-judge verdict. */
+function judgeRuntime(judge: Record<string, unknown>): AgentRuntime {
+  const base = mockRuntime();
+  return {
+    async run(o: StationRunOptions): Promise<StationRunResult> {
+      const station = o.sessionTitle.split(" ").pop() ?? "";
+      if (station === "plan_judge") {
+        return { sessionId: "s", messageId: "m", text: JSON.stringify(judge), cost: 0, tokensIn: 0, tokensOut: 0 };
+      }
+      return base.run(o);
+    },
+    async close() {},
+  };
+}
+
+describe("plan-judge evidence gate (Phase 3)", () => {
+  // A probe that actually executes is run evidence (rung 4), meeting the low-risk bar.
+  const soundLow = { risk: "low", planSound: true, findings: [], probes: [{ command: "true", expected: "exit 0" }], summary: "sound" };
+
+  it("evidence mode: a low-risk plan verified at rung 4 auto-approves with no human gate", async () => {
+    const h = harness({ gates: { plan: "evidence" } });
+    active = h;
+    const forge = mockForge();
+    const item = await runItem({ store: h.store, runtime: judgeRuntime(soundLow), forge, loaded: h.loaded }, 70, { wait: false });
+    expect(item.state, item.error ?? "no error detail").toBe("done");
+    expect(item.riskClass).toBe("low");
+    expect(item.planApproved).toBe(true);
+    expect(forge.prs).toHaveLength(1);
+    expect(forge.comments.some((c) => c.body.includes("implementation plan for approval"))).toBe(false);
+    const judgeEvidence = h.store.evidence("acme/widget", 70).find((e) => e.station === "plan_judge");
+    expect(judgeEvidence?.verdict).toBe("verified");
+    expect(judgeEvidence?.rung).toBe(4);
+  });
+
+  it("evidence mode: a high-risk plan routes to human approval", async () => {
+    const h = harness({ gates: { plan: "evidence" } });
+    active = h;
+    const forge = mockForge();
+    const item = await runItem({ store: h.store, runtime: judgeRuntime({ ...soundLow, risk: "high" }), forge, loaded: h.loaded }, 71, { wait: false });
+    expect(item.state).toBe("awaiting_approval");
+    expect(item.riskClass).toBe("high");
+    expect(forge.prs).toHaveLength(0);
+  });
+
+  it("evidence mode: an inconclusive plan (no run evidence) routes to human approval", async () => {
+    const h = harness({ gates: { plan: "evidence" } });
+    active = h;
+    const forge = mockForge();
+    const item = await runItem({ store: h.store, runtime: judgeRuntime({ ...soundLow, probes: [] }), forge, loaded: h.loaded }, 72, { wait: false });
+    expect(item.state).toBe("awaiting_approval");
+    expect(forge.prs).toHaveLength(0);
+    const judgeEvidence = h.store.evidence("acme/widget", 72).find((e) => e.station === "plan_judge");
+    expect(judgeEvidence?.verdict).toBe("inconclusive");
+  });
+
+  it("human mode: even a verified low-risk plan retains the human gate", async () => {
+    const h = harness({ gates: { plan: "human" } });
+    active = h;
+    const forge = mockForge();
+    const item = await runItem({ store: h.store, runtime: judgeRuntime(soundLow), forge, loaded: h.loaded }, 73, { wait: false });
+    expect(item.state).toBe("awaiting_approval");
+    expect(forge.prs).toHaveLength(0);
+  });
+});
+
 /** Scripted adversarial-review mock: seats read the real worktree; the factory re-runs are real exec. */
 interface AdversarialScenario {
   executeContent?: string[];
@@ -888,6 +955,8 @@ function adversarialMockRuntime(scenario: AdversarialScenario = {}): AgentRuntim
         out = { ready: true, summary: "Write output.txt with hello", spec: "# Spec\nWrite output.txt containing hello", questions: [] };
       } else if (station === "plan") {
         out = { title: "Add output file", summary: "write a file", plan: "# Plan\nCreate output.txt with hello", testStrategy: "test -f output.txt", risks: [] };
+      } else if (station === "plan_judge") {
+        out = { risk: "low", planSound: true, findings: [], probes: [], summary: "plan sound" };
       } else if (station === "execute") {
         const contents = scenario.executeContent ?? ["done", "hello"];
         const content = contents[Math.min(executeCalls, contents.length - 1)]!;

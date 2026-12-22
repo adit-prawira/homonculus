@@ -4,7 +4,7 @@ A project-agnostic **software factory**. Give it a GitHub issue; it drives the w
 through a pipeline of AI agent stations and hands you a reviewed pull request.
 
 ```
-GitHub issue ──▶ SPEC ─▶ PLAN ─▶ [human approval] ─▶ EXECUTE ─▶ VERIFY ⇄ FIX ─▶ VERIFY-BEHAVIOR ─▶ REVIEW ─▶ PR ─▶ [human merge]
+GitHub issue ──▶ SPEC ─▶ PLAN ─▶ PLAN-JUDGE ─▶ [approval gate] ─▶ EXECUTE ─▶ VERIFY ⇄ FIX ─▶ VERIFY-BEHAVIOR ─▶ REVIEW ─▶ PR ─▶ [human merge]
 ```
 
 The factory orchestrates [OpenCode](https://opencode.ai) agents as workers. It never
@@ -21,7 +21,8 @@ in a disposable git worktree, with a tailored system prompt and permission profi
 | Station | Job | Permissions |
 | --- | --- | --- |
 | **SPEC** | Read the issue + codebase, produce a normalized spec. Blocks with questions if ambiguous. | read-only |
-| **PLAN** | Turn the spec into an executable implementation plan. Posted to the issue for approval. | read-only |
+| **PLAN** | Turn the spec into an executable implementation plan (architect discipline: types/signatures before steps). | read-only |
+| **PLAN-JUDGE** | Grill the plan + assess blast-radius → risk class (low/medium/high) and a verdict. The factory re-runs its probe commands for run evidence. In `evidence` gate mode, auto-approves a plan verified at the risk-required rung; otherwise routes to human approval. Inconclusive/high-risk never auto-approve. | read-only + factory-run probes |
 | **EXECUTE** | Implement the plan in the worktree. | edit + bash |
 | **VERIFY** | The factory runs your `typecheck`/`lint`/`build`/`test` commands and records evidence. On failure, loops back to EXECUTE (bounded). | factory-run |
 | **VERIFY-BEHAVIOR** | Drives the real app via the repo's verification skill (`homonculus verify init` generates one). Opt-in; records rung-5 evidence or an honest inconclusive gap. | behavior (run, no source edits) |
@@ -71,8 +72,8 @@ homonculus init            # scaffolds homonculus.json, detects test/lint/build 
 homonculus do 123          # drive issue #123 through the factory
 ```
 
-With the default `gates.plan: "approval"`, the factory posts the plan to the issue and
-waits. Approve it either way:
+With the default `gates.plan: "human"`, the plan-judge classifies risk but the factory
+posts the plan to the issue and waits. Approve it either way:
 
 ```sh
 homonculus approve 123     # locally; a waiting `do` continues automatically
@@ -108,7 +109,7 @@ at the gate instead of polling), `--cwd <dir>` (target a different repo), `-v` (
     "typecheck": "npm run typecheck",
     "build": "npm run build"
   },
-  "gates": { "plan": "approval" }, // "approval" | "auto"
+  "gates": { "plan": "human" },  // "human" (always approve) | "evidence" (judge auto-approves at the risk-required rung)
   "verify": { "maxFixCycles": 3, "commandTimeoutMin": 20 },
   "review": {
     "maxReviewCycles": 1,
@@ -138,6 +139,14 @@ allowlist when it is non-empty (the allowlist then replaces the collaborator che
 Unauthorized decision comments are ignored, so the human gate is not spoofable on a public
 repo. The local `homonculus approve/reject` CLI is unaffected (an authenticated local action).
 
+**Automating the plan gate (`gates.plan: "evidence"`):** the PLAN-JUDGE station grills the
+plan and classifies risk (blast radius × reversibility). The factory re-runs the judge's
+probe commands for run evidence. A plan auto-approves only when the judge verifies it at
+the risk-required rung (`confidence.requiredRung[risk]`); high-risk and inconclusive plans
+always route to human approval — a maybe never earns autonomy. The risk class also scales
+downstream rigor (high risk forces behavioral verification). Default stays `human` until
+the judge is trusted.
+
 ## Where state lives
 
 Nothing is written into your target repo except `homonculus.json` (commit it). All
@@ -158,7 +167,7 @@ src/
   config/      zod schema, loader, central paths
   state/       SQLite store: items, events, sessions
   pipeline/    pure state machine + the runner (gates, fix loops, resume, escalation)
-  stations/    spec, plan, execute, verify, review, pr + prompts + structured output
+  stations/    spec, plan, plan-judge, execute, verify, review, pr + prompts + structured output
   runtime/     AgentRuntime seam + OpenCode V2 implementation
   workspace/   git helpers + worktree/commit/push
   forge/       GitHub client (issues, comments, PRs) + approval parsing

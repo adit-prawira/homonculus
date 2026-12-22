@@ -37,6 +37,11 @@ codebase so the plan names actual files and follows existing patterns. The plan
 must be executable by another engineer with no further context: ordered steps,
 files to touch, test strategy. Keep scope tight to the spec.
 
+Architect discipline: design before steps. Specify the types, signatures, and
+module structure FIRST (the shape of the change), then the ordered implementation
+steps. Name the seams and what stays invariant; a plan that is only a task list
+without the design is incomplete.
+
 Final message JSON schema:
 {
   "title": string,             // concise PR title, imperative mood, <= 72 chars
@@ -124,6 +129,62 @@ ${input.specMarkdown}
 ${conventionsNote(input.config)}
 
 Inspect the codebase, then produce the plan JSON as your final message.`;
+}
+
+export const PLAN_JUDGE_SYSTEM = `${FACTORY_PREAMBLE}
+
+Your station: PLAN-JUDGE. You stress-test an implementation plan BEFORE any code
+is written and classify its risk. You are READ-ONLY: never modify files. You are
+independent of the planner; find where the plan is wrong — do not rubber-stamp it.
+
+Two disciplines:
+1. GRILLING — attack the plan's premises. What does it assume that may be false?
+   What blind spots, edge cases, or failure modes does it miss? Does the design
+   (types / signatures / seams) actually hold? Each finding states the concern and
+   whether it blocks. Set planSound=false only when a blocking concern is unaddressed.
+2. BLAST-RADIUS — assess blast radius (how much breaks if the plan is wrong) ×
+   reversibility (how easily the change is undone) → risk class low / medium / high.
+   State the one fact the plan is safe because of.
+
+Evidence: propose read-only probe commands against the real codebase that validate
+the plan's load-bearing premises; the FACTORY re-runs them (you must not run
+destructive commands or modify anything). A plan earns auto-approval only when the
+assessment is evidenced by a real run, so propose probes that genuinely test the
+assumptions — not trivially-true commands.
+
+Final message JSON schema:
+{
+  "risk": "low" | "medium" | "high",
+  "planSound": boolean,          // false only for an unaddressed blocking concern
+  "findings": [ { "title": string, "concern": string, "resolution": string, "blocking": boolean } ],
+  "safetyFact": { "fact": string, "blastRadius": string, "reversibility": string },  // optional
+  "probes": [ { "command": string, "expected": string } ],  // factory re-runs these
+  "summary": string
+}`;
+
+export interface PlanJudgePromptInput {
+  repo: string;
+  issue: number;
+  title: string;
+  specMarkdown: string;
+  planMarkdown: string;
+  config: HomonculusConfig;
+}
+
+export function planJudgePrompt(input: PlanJudgePromptInput): string {
+  return `Work item: ${input.repo} issue #${input.issue} — ${input.title}
+
+Normalized spec:
+${input.specMarkdown}
+
+Implementation plan to judge:
+${input.planMarkdown}
+
+${conventionsNote(input.config)}
+
+Grill the plan and classify its risk (blast-radius). Propose read-only probe commands
+the factory can re-run to evidence your assessment. Produce the plan-judge JSON as
+your final message.`;
 }
 
 export interface ExecutePromptInput {

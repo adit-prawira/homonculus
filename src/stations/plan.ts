@@ -1,4 +1,3 @@
-import { PLAN_MARKER } from "../forge/github.js";
 import { log } from "../util/log.js";
 import { planPrompt, PLAN_SYSTEM } from "./prompts.js";
 import { runStructured, planOutputSchema } from "./structured.js";
@@ -39,24 +38,6 @@ export async function planStation(ctx: StationContext): Promise<StationResult> {
   writeArtifact(ctx, "plan.md", output.plan);
   writeArtifact(ctx, "plan.json", JSON.stringify(output, null, 2));
   log.step("plan", output.title);
-
-  if (ctx.config.gates.plan === "approval" && !ctx.autoApprove) {
-    const body = `${PLAN_MARKER}
-**homonculus — implementation plan for approval**
-
-${output.plan}
-
----
-**Test strategy:** ${output.testStrategy || "(see plan)"}
-
-Reply with \`/homonculus approve\` to start implementation, or \`/homonculus reject <reason>\` to cancel.
-You can also run \`homonculus approve ${ctx.issue}\` locally.`;
-    const commentId = await ctx.forge.comment(ctx.issue, body);
-    ctx.store.patchItem(ctx.repo, ctx.issue, { planCommentId: commentId });
-    log.step("plan", `posted for approval (comment ${commentId})`);
-    return { outcome: "gate", detail: "plan posted for approval", session };
-  }
-
-  ctx.store.patchItem(ctx.repo, ctx.issue, { planApproved: true });
+  // The PLAN-JUDGE station classifies risk and decides approval (auto vs human) next.
   return { outcome: "ok", detail: output.title, session };
 }

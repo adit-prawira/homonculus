@@ -71,7 +71,7 @@ export function initCommand(opts: GlobalOpts & { force?: boolean }): void {
   const config = {
     intake: { label: "homonculus", pollIntervalSec: 60 },
     commands,
-    gates: { plan: "approval" },
+    gates: { plan: "human" },
     verify: { maxFixCycles: 3, commandTimeoutMin: 20 },
     review: { maxReviewCycles: 1 },
     conventions: ["AGENTS.md", "CLAUDE.md"],

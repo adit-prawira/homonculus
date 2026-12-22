@@ -4,6 +4,7 @@ import type { LoadedConfig } from "../config/load.js";
 import { itemDir, repoSlug } from "../config/paths.js";
 import { findDecision, parseDecisionComment, PLAN_MARKER, STATUS_MARKER, type Forge, type IssueComment } from "../forge/github.js";
 import { executeStation } from "../stations/execute.js";
+import { planJudgeStation } from "../stations/plan-judge.js";
 import { planStation } from "../stations/plan.js";
 import { prStation } from "../stations/pr.js";
 import { reviewStation } from "../stations/review.js";
@@ -23,6 +24,7 @@ import { trailLog, trailPath } from "./trail.js";
 const STATION_MAP: Partial<Record<ItemState, (ctx: StationContext) => Promise<StationResult>>> = {
   spec: specStation,
   plan: planStation,
+  plan_judge: planJudgeStation,
   execute: executeStation,
   verify: verifyStation,
   verify_behavior: verifyBehaviorStation,
