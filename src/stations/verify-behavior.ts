@@ -28,7 +28,8 @@ function isFile(file: string): boolean {
  * unless verification.required, in which case it escalates.
  */
 export async function verifyBehaviorStation(ctx: StationContext): Promise<StationResult> {
-  const required = ctx.config.verification.required;
+  // High-risk plans (plan-judge) always require behavioral proof, regardless of config.
+  const required = ctx.config.verification.required || ctx.item.riskClass === "high";
   const skill = discoverVerificationSkill(ctx.worktree, ctx.config.verification.skill);
 
   if (!skill) {

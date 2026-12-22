@@ -129,7 +129,7 @@ export async function adversarialReviewStation(ctx: StationContext): Promise<Sta
   const cycle = ctx.item.reviewCycles;
   const cycleDir = `review-cycle-${cycle}`;
   const rerunDir = `review-rerun-${cycle}`;
-  const requiredRung = ctx.config.confidence.requiredRung.low;
+  const requiredRung = ctx.config.confidence.requiredRung[ctx.item.riskClass ?? "low"];
 
   const specOut = readArtifactJson<SpecOutput>(ctx, "spec.json");
   const planOut = readArtifactJson<PlanOutput>(ctx, "plan.json");

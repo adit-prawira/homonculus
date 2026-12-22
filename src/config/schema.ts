@@ -48,10 +48,18 @@ export const configSchema = z
       .default({}),
     gates: z
       .object({
-        plan: z.enum(["approval", "auto"]).default("approval"),
+        /**
+         * human: always route the plan to human approval (the judge still assigns risk).
+         * evidence: auto-approve when the plan-judge verifies at the risk-required rung.
+         * "approval" is accepted as a legacy alias for "human".
+         */
+        plan: z
+          .enum(["human", "evidence", "approval"])
+          .transform((v): "human" | "evidence" => (v === "approval" ? "human" : v))
+          .default("human"),
       })
       .strict()
-      .default({ plan: "approval" }),
+      .default({ plan: "human" }),
     verify: z
       .object({
         maxFixCycles: z.number().int().min(0).max(10).default(3),
@@ -108,6 +116,7 @@ export const configSchema = z
       .object({
         spec: stationOverride.optional(),
         plan: stationOverride.optional(),
+        plan_judge: stationOverride.optional(),
         execute: stationOverride.optional(),
         verify_behavior: stationOverride.optional(),
         review: stationOverride.optional(),
