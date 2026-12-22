@@ -334,10 +334,10 @@ describe("factory end-to-end (local git, mock runtime/forge)", () => {
     );
     expect(item.state, item.error ?? "no error detail").toBe("done");
     expect(fs.existsSync(path.join(item.worktree!, "behavior-proof.txt"))).toBe(false);
-    expect(fs.readFileSync(
-      path.join(h.home, "items", "acme-widget", "65", "behavior-proof.txt"),
-      "utf8",
-    )).toBe("proof\n");
+    // Preserved into a dedicated subdir (never clobbering factory artifacts), outside the worktree.
+    const proofDir = path.join(h.home, "items", "acme-widget", "65", "behavior-proof");
+    const preserved = fs.readdirSync(proofDir).map((f) => path.join(proofDir, f));
+    expect(preserved.some((f) => fs.readFileSync(f, "utf8") === "proof\n")).toBe(true);
     const behavior = h.store.evidence("acme/widget", 65).find((e) => e.station === "verify_behavior");
     expect(behavior?.verdict).toBe("verified");
   });

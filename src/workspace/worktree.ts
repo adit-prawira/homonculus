@@ -91,7 +91,9 @@ export function capturePatch(worktree: string): Buffer {
  */
 export function restoreWorktree(worktree: string, patchFile: string, baseCommit = "HEAD"): void {
   git(["reset", "--hard", baseCommit], worktree);
-  git(["clean", "-fd"], worktree);
+  // -ffd (double force) also removes nested git repositories left by contamination,
+  // which a single -f would skip; gitignored artifacts like node_modules are preserved.
+  git(["clean", "-ffd"], worktree);
   // An empty patch (EXECUTE produced no changes) is not valid git-apply input;
   // reset+clean already restored pristine HEAD.
   if (fs.statSync(patchFile).size > 0) {
@@ -99,7 +101,7 @@ export function restoreWorktree(worktree: string, patchFile: string, baseCommit 
   }
   // Applying an execute patch can change .gitignore. Clean again under the
   // restored ignore rules; --index keeps intended patch additions tracked.
-  git(["clean", "-fd"], worktree);
+  git(["clean", "-ffd"], worktree);
 }
 
 /** Stage everything and return the staged diff against HEAD (includes new files). */

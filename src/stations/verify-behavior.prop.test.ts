@@ -200,3 +200,65 @@ describe("verify-behavior artifact-existence floor (property)", () => {
     }
   });
 });
+
+describe("verify-behavior proof preservation", () => {
+  const verifiedOutput = (artifact: string) => ({
+    verdict: "verified",
+    summary: "drove the app",
+    featuresDriven: ["demo"],
+    evidence: [{ feature: "demo", action: "ran it", observed: "ok", artifact }],
+  });
+
+  it("never clobbers factory artifacts: a worktree proof named execute.patch is preserved aside", async () => {
+    const h = makeHarness();
+    try {
+      fs.writeFileSync(path.join(h.artifacts, "execute.patch"), "FACTORY BASELINE\n");
+      fs.writeFileSync(path.join(h.worktree, "execute.patch"), "WORKTREE PROOF\n");
+      h.ctx.runtime = mockRuntime(verifiedOutput("execute.patch"));
+      const result = await verifyBehaviorStation(h.ctx);
+      expect(result.evidence!.verdict).toBe("verified");
+      // The factory recovery baseline is untouched.
+      expect(fs.readFileSync(path.join(h.artifacts, "execute.patch"), "utf8")).toBe("FACTORY BASELINE\n");
+      // Every referenced artifact exists; the worktree proof was copied out of the worktree.
+      for (const a of result.evidence!.artifacts) expect(fs.existsSync(a)).toBe(true);
+      const preserved = result.evidence!.artifacts.find((a) => a.includes("behavior-proof"));
+      expect(preserved).toBeDefined();
+      expect(fs.readFileSync(preserved!, "utf8")).toBe("WORKTREE PROOF\n");
+    } finally {
+      fs.rmSync(h.base, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves absolute/realpath worktree proofs so they survive PR restoration", async () => {
+    const h = makeHarness();
+    try {
+      const proof = path.join(h.worktree, "proof.txt");
+      fs.writeFileSync(proof, "PROOF\n");
+      const real = fs.realpathSync(proof); // canonical path, as under a symlinked home
+      h.ctx.runtime = mockRuntime(verifiedOutput(real));
+      const result = await verifyBehaviorStation(h.ctx);
+      expect(result.evidence!.verdict).toBe("verified");
+      for (const a of result.evidence!.artifacts) expect(fs.existsSync(a)).toBe(true);
+      const preserved = result.evidence!.artifacts.find((a) => a.includes("behavior-proof"));
+      expect(preserved).toBeDefined();
+      expect(fs.readFileSync(preserved!, "utf8")).toBe("PROOF\n");
+    } finally {
+      fs.rmSync(h.base, { recursive: true, force: true });
+    }
+  });
+
+  it("no EISDIR when a proof basename collides with an existing artifact directory", async () => {
+    const h = makeHarness();
+    try {
+      // A directory whose name matches the proof basename: the old copy target would EISDIR.
+      fs.mkdirSync(path.join(h.artifacts, "proof.txt"), { recursive: true });
+      fs.writeFileSync(path.join(h.worktree, "proof.txt"), "PROOF\n");
+      h.ctx.runtime = mockRuntime(verifiedOutput("proof.txt"));
+      const result = await verifyBehaviorStation(h.ctx);
+      expect(result.evidence!.verdict).toBe("verified");
+      for (const a of result.evidence!.artifacts) expect(fs.existsSync(a)).toBe(true);
+    } finally {
+      fs.rmSync(h.base, { recursive: true, force: true });
+    }
+  });
+});
