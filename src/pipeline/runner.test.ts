@@ -856,9 +856,11 @@ describe("plan-judge evidence gate (Phase 3)", () => {
     expect(item.planApproved).toBe(true);
     expect(forge.prs).toHaveLength(1);
     expect(forge.comments.some((c) => c.body.includes("implementation plan for approval"))).toBe(false);
-    const judgeEvidence = h.store.evidence("acme/widget", 70).find((e) => e.station === "plan_judge");
-    expect(judgeEvidence?.verdict).toBe("verified");
-    expect(judgeEvidence?.rung).toBe(4);
+    const judgeRows = h.store.evidence("acme/widget", 70).filter((e) => e.station === "plan_judge");
+    // The runner records station evidence exactly once (the station must not also record it).
+    expect(judgeRows).toHaveLength(1);
+    expect(judgeRows[0]?.verdict).toBe("verified");
+    expect(judgeRows[0]?.rung).toBe(4);
   });
 
   it("evidence mode: a high-risk plan routes to human approval", async () => {
