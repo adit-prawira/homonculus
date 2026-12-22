@@ -82,6 +82,7 @@ program
 program
   .command("status [issue]")
   .description("show factory items and their states")
+  .option("--json", "output items as a JSON array")
   .action(wrap(function (this: Command, issue?: string) {
     statusCommand(issue, globals(this));
   }));

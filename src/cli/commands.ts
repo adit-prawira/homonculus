@@ -8,7 +8,7 @@ import { rungLabel, type Rung } from "../pipeline/confidence.js";
 import { runItem } from "../pipeline/runner.js";
 import { OpenCodeRuntime } from "../runtime/opencode.js";
 import { VERIFY_INIT_SYSTEM, verifyInitPrompt } from "../stations/prompts.js";
-import { Store } from "../state/store.js";
+import { Store, type ItemRow } from "../state/store.js";
 import { log } from "../util/log.js";
 import { repoRoot } from "../workspace/git.js";
 
@@ -185,10 +185,10 @@ export function rejectCommand(issueStr: string, opts: GlobalOpts & { reason?: st
   }
 }
 
-export function statusCommand(issueStr: string | undefined, opts: GlobalOpts): void {
+export function statusCommand(issueStr: string | undefined, opts: GlobalOpts & { json?: boolean }): void {
   const store = new Store(dbPath());
   try {
-    log.info(`factory home: ${factoryHome()}`);
+    if (!opts.json) log.info(`factory home: ${factoryHome()}`);
     let repo: string | undefined;
     try {
       repo = loadConfig(cwd(opts)).repo;
@@ -200,6 +200,24 @@ export function statusCommand(issueStr: string | undefined, opts: GlobalOpts): v
         ? [store.getItem(repo, Number(issueStr))].filter(Boolean)
         : store.listItems().filter((i) => i.issue === Number(issueStr))
       : store.listItems(repo);
+    if (opts.json) {
+      console.log(
+        JSON.stringify(
+          items
+            .filter((item): item is ItemRow => item !== null)
+            .map((item) => ({
+              repo: item.repo,
+              issue: item.issue,
+              state: item.state,
+              title: item.title,
+              prUrl: item.prUrl,
+              fixCycles: item.fixCycles,
+              reviewCycles: item.reviewCycles,
+            })),
+        ),
+      );
+      return;
+    }
     if (items.length === 0) {
       log.info("no items yet");
       return;
