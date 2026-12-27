@@ -77,12 +77,20 @@ export function exec(command: string, opts: ExecOptions): Promise<ExecResult> {
   });
 }
 
-/** Run a command and throw if it exits non-zero. */
+/** Build execOk's failure message: timeout wording takes precedence over exit code. */
+function failureMessage(result: ExecResult): string {
+  const secs = (result.durationMs / 1000).toFixed(1);
+  const tail = (result.stderr || result.stdout).trim().split("\n").slice(-15).join("\n");
+  return result.timedOut
+    ? `Timed out after ${secs}s: ${result.command}\n${tail}`
+    : `Command failed (exit ${result.exitCode}, elapsed ${secs}s): ${result.command}\n${tail}`;
+}
+
+/** Run a command and throw if it times out or exits non-zero. */
 export async function execOk(command: string, opts: ExecOptions): Promise<ExecResult> {
   const result = await exec(command, opts);
-  if (result.exitCode !== 0) {
-    const tail = (result.stderr || result.stdout).trim().split("\n").slice(-15).join("\n");
-    throw new Error(`Command failed (exit ${result.exitCode}): ${command}\n${tail}`);
+  if (result.timedOut || result.exitCode !== 0) {
+    throw new Error(failureMessage(result));
   }
   return result;
 }
