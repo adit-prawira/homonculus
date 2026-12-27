@@ -21,6 +21,13 @@ agent and automated session working in this repository:
 - Merges are squash or rebase only — never merge commits. Repo settings enforce
   this; do not re-enable merge commits.
 
+## Navigation
+
+Read `APP_MAP.md` before searching the codebase — it maps every file's
+responsibility and key symbols, and routes common tasks to the right files.
+Open only the files a task needs. If an entry disagrees with the code, trust
+the code and fix the entry (or run `@app-map-audit` / `@app-map-update`).
+
 ## Project commands
 
 Defined in `homonculus.json`: `npm run test`, `npm run typecheck`, `npm run build`.
