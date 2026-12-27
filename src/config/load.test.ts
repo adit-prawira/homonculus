@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadConfig } from "./load.js";
+import { CONFIG_FILENAME, loadConfig } from "./load.js";
 
 function sh(cmd: string, cwd: string): void {
   const r = spawnSync(cmd, { cwd, shell: "/bin/bash", encoding: "utf8" });
@@ -86,6 +86,33 @@ describe("loadConfig repo resolution", () => {
     sh(`git remote add origin https://github.com/acme/widget.git`, h.root);
     writeConfig(h.root, {});
     const loaded = loadConfig(h.root);
+    expect(loaded.repo).toBe("acme/widget");
+  });
+});
+
+describe("loadConfig schema validation", () => {
+  it("names the config file and offending field when gates.plan is invalid", () => {
+    const h = harness();
+    active = h;
+    writeConfig(h.root, { repo: "acme/widget", gates: { plan: "auto" } });
+    const expectedPath = path.join(fs.realpathSync(h.root), CONFIG_FILENAME);
+    let message = "";
+    try {
+      loadConfig(h.root);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toContain(`Invalid config in ${expectedPath}`);
+    expect(message).toContain("gates");
+    expect(message).toContain("plan");
+  });
+
+  it("still loads a valid config with an explicit gates.plan", () => {
+    const h = harness();
+    active = h;
+    writeConfig(h.root, { repo: "acme/widget", gates: { plan: "evidence" } });
+    const loaded = loadConfig(h.root);
+    expect(loaded.config.gates.plan).toBe("evidence");
     expect(loaded.repo).toBe("acme/widget");
   });
 });

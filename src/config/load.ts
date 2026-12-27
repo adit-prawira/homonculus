@@ -26,7 +26,12 @@ export function loadConfig(cwd: string): LoadedConfig {
   } catch (err) {
     throw new Error(`Invalid JSON in ${configPath}: ${(err as Error).message}`);
   }
-  const config = parseConfig(raw);
+  let config: HomonculusConfig;
+  try {
+    config = parseConfig(raw);
+  } catch (err) {
+    throw new Error(`Invalid config in ${configPath}: ${(err as Error).message}`);
+  }
   let repo = config.repo;
   if (!repo) {
     const info = remoteInfo(root);
