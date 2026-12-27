@@ -35,9 +35,9 @@ Defined in `homonculus.json`: `npm run test`, `npm run typecheck`, `npm run buil
 ## Testing discipline
 
 Repo-local skills live in `.opencode/skills/` (`test-audit`, `test-apply`,
-`property-tests-audit`, `property-tests-apply`, the `app-map-*` trio, and
-`verify-homonculus`) — they travel with the repo, so every contributor gets the
-same workflow.
+`property-tests-audit`, `property-tests-apply`, the `app-map-*` trio,
+`file-issue`, and `verify-homonculus`) — they travel with the repo, so every
+contributor gets the same workflow.
 
 When a task fixes, finds, or introduces a bug (including one caught and silently
 corrected mid-task), run the `property-tests-audit` skill before ending the task.
