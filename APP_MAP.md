@@ -1,5 +1,5 @@
 # APP_MAP — homonculus
-<!-- stamp: 2026-12-27 @ 97409f1 -->
+<!-- stamp: 2026-12-27 @ d147861 -->
 
 A project-agnostic software factory: GitHub issue in, reviewed PR out. Drives OpenCode
 agent stations (spec → plan → plan-judge → execute → verify → verify-behavior → review → PR)
@@ -40,6 +40,7 @@ with the code, trust the code and fix the entry.
 
 ## docs/
 - `cli-reference.md` — exhaustive CLI reference: every command's intent, args/flags + defaults, gate/resume/exit-code semantics, env vars, `/homonculus` comment decisions. Cross-linked from README intro.
+- `prd-domain-discipline.md` — PRD for the domain-discipline & code-quality initiative (issue #33, slices #35–#39): domain model, dependency rules, lint stack, enforcement ladder, phases.
 
 ## .github/
 - `workflows/ci.yml` — CI gate: separate Typecheck / Test / Build jobs on PRs and pushes to main.
