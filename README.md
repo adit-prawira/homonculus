@@ -165,7 +165,9 @@ head (bounded; repos without CI fall back to the local checks), binds the merge 
 the commit it pushed, and merges via `gates.mergeMethod` (squash/rebase only). Anything
 unsure — inconclusive evidence, red or pending CI, a moved head, a GitHub refusal — pauses
 at `awaiting_merge` and asks you to review and merge; a waiting `do` detects your merge
-automatically. `--auto-approve` skips the **plan** gate only, never the merge gate.
+automatically. When the repo declares GitHub Actions workflows, "no checks yet" is treated
+as a registration race, not absence: the gate waits for checks to appear (live dogfood #32
+exposed that race). `--auto-approve` skips the **plan** gate only, never the merge gate.
 Default stays `human`: enabling auto-merge for a repo is the owner's explicit choice, and
 the factory never edits a repo's agent git rules (e.g. AGENTS.md) to get there.
 

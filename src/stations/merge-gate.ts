@@ -2,6 +2,7 @@ import { STATUS_MARKER, aggregateCi, GREEN_CONCLUSIONS, type CiState, type Forge
 import type { Evidence, Rung, Verdict } from "../pipeline/confidence.js";
 import { mergeGate, type MergeGateFacts, type MergeGateResult, type StationEvidenceFact } from "../pipeline/merge-verdict.js";
 import { log } from "../util/log.js";
+import { git } from "../workspace/git.js";
 import { CHECKS } from "./verify.js";
 import { artifactPath, readArtifactJson, writeArtifact, type StationContext, type StationResult } from "./types.js";
 
@@ -17,6 +18,9 @@ import { artifactPath, readArtifactJson, writeArtifact, type StationContext, typ
 const CI_POLL_MS = 30_000;
 const CI_TIMEOUT_MS = 15 * 60_000;
 
+/** Production CI-wait timing. Mutable test seam (mirrors RunnerOptions.maxIterations). */
+export const mergeGateTiming = { ciPollMs: CI_POLL_MS, ciTimeoutMs: CI_TIMEOUT_MS };
+
 export interface CiWaitResult {
   state: CiState;
   timedOut: boolean;
@@ -26,7 +30,10 @@ export interface CiWaitResult {
 /**
  * Poll CI on a ref until green, red, or the budget exhausts. Failure wins over
  * pending (aggregateCi). "none" means the repo has no CI — the local checks floor
- * carries. Timing is injectable for tests; production uses 30s polls / 15min budget.
+ * carries — UNLESS `expectChecks` is set (the repo declares CI workflows): then
+ * absent checks are a registration race, not absence, and must wait. Live dogfood
+ * #32 proved the race: checks registered after the gate's first poll.
+ * Timing is injectable for tests; production uses 30s polls / 15min budget.
  */
 export async function waitForCi(
   forge: Pick<Forge, "checkRuns" | "combinedStatus">,
@@ -36,6 +43,8 @@ export async function waitForCi(
     timeoutMs?: number;
     sleep?: (ms: number) => Promise<void>;
     now?: () => number;
+    /** The repo declares CI; absent checks must wait for registration, never pass as "none". */
+    expectChecks?: boolean;
   } = {},
 ): Promise<CiWaitResult> {
   const pollMs = opts.pollMs ?? CI_POLL_MS;
@@ -47,14 +56,22 @@ export async function waitForCi(
     const runs = await forge.checkRuns(ref);
     const combined = await forge.combinedStatus(ref);
     const state = aggregateCi(runs, combined);
-    if (state === "none") return { state, timedOut: false, detail: "no GitHub checks configured; local checks floor carries" };
+    if (state === "none" && !opts.expectChecks) {
+      return { state, timedOut: false, detail: "no GitHub checks configured; local checks floor carries" };
+    }
     if (state === "success") return { state, timedOut: false, detail: `${runs.length} check run(s) green${combined.totalCount > 0 ? " + commit status success" : ""}` };
     if (state === "failure") {
       const failed = runs.filter((r) => r.status === "completed" && !GREEN_CONCLUSIONS.has(r.conclusion ?? "")).map((r) => r.name);
       const parts = [...failed.map((n) => `check '${n}' failed`), ...(combined.totalCount > 0 && (combined.state === "failure" || combined.state === "error") ? [`commit status ${combined.state}`] : [])];
       return { state, timedOut: false, detail: parts.join("; ") || "CI failed" };
     }
-    if (now() >= deadline) return { state: "pending", timedOut: true, detail: `CI still pending after ${Math.round(timeoutMs / 60_000)} min budget` };
+    if (now() >= deadline) {
+      const detail =
+        state === "none"
+          ? `CI checks have not registered after ${Math.round(timeoutMs / 60_000)} min budget (repo declares CI)`
+          : `CI still pending after ${Math.round(timeoutMs / 60_000)} min budget`;
+      return { state: "pending", timedOut: true, detail };
+    }
     await sleep(pollMs);
   }
 }
@@ -67,6 +84,18 @@ function latestFact(ctx: StationContext, station: string): StationEvidenceFact |
     if (r.station === station) return { rung: r.rung as Rung, verdict: r.verdict as Verdict };
   }
   return null;
+}
+
+/**
+ * Whether the shipped tree declares GitHub Actions workflows. Tracked files only
+ * (git ls-files) — exactly what the PR carries. When true, "no checks yet" at the
+ * gate's first poll is a registration race, not absence: waitForCi must wait.
+ * Deterministic, zero API calls (the worktree is the pushed commit's content).
+ */
+function expectsCi(ctx: StationContext): boolean {
+  return git(["ls-files", ".github/workflows"], ctx.worktree)
+    .split("\n")
+    .some((f) => f.endsWith(".yml") || f.endsWith(".yaml"));
 }
 
 function gateComment(ctx: StationContext, gate: MergeGateResult, extra: string[]): string {
@@ -140,7 +169,11 @@ export async function mergeGateStation(ctx: StationContext): Promise<StationResu
     return escalateToHuman([`PR head ${pr.headSha.slice(0, 7)} differs from the shipped commit ${expectedSha.slice(0, 7)}; history changed after push`]);
   }
 
-  const ci = await waitForCi(ctx.forge, pr.headSha);
+  const ci = await waitForCi(ctx.forge, pr.headSha, {
+    expectChecks: expectsCi(ctx),
+    pollMs: mergeGateTiming.ciPollMs,
+    timeoutMs: mergeGateTiming.ciTimeoutMs,
+  });
   writeArtifact(ctx, "merge-gate.json", JSON.stringify({ facts, gate, ci }, null, 2));
   if (ci.state === "failure" || ci.timedOut) {
     return escalateToHuman([`CI: ${ci.detail}`]);

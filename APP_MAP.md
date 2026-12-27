@@ -85,7 +85,7 @@ with the code, trust the code and fix the entry.
 - `review.ts` — REVIEW station dispatcher: `single` read-only review vs adversarial mode. Key: `reviewStation`.
 - `review-adversarial.ts` — adversarial review: multi-model adversary + blast-radius seats, factory repro re-runs, judge adjudication, worktree contamination guard/restore. Key: `adversarialReviewStation`, `AdversarialReviewReport`, `SeatReport`, `RerunSummary`.
 - `pr.ts` — PR station: commit, push, open PR with spec/plan/verify/review evidence, comment link on issue; records `pr.json.headSha` and routes to `merge_gate` in evidence mode. Key: `prStation`.
-- `merge-gate.ts` (+ `merge-gate.test.ts`) — MERGE-GATE station (Phase 4): deterministic, zero credits; latest-evidence facts → `mergeGate`, CI wait, head-sha binding, merge or escalate to `awaiting_merge`. Key: `mergeGateStation`, `waitForCi`, `CiWaitResult`.
+- `merge-gate.ts` (+ `merge-gate.test.ts`) — MERGE-GATE station (Phase 4): deterministic, zero credits; latest-evidence facts → `mergeGate`, CI wait (workflow-aware registration-race guard), head-sha binding, merge or escalate to `awaiting_merge`. Key: `mergeGateStation`, `waitForCi`, `CiWaitResult`, `mergeGateTiming` (test seam).
 
 ## src/runtime/
 - `types.ts` (+ `types.test.ts`) — `AgentRuntime` seam: run options/result, events, model-ref parsing. Key: `AgentRuntime`, `StationRunOptions`, `StationRunResult`, `StationRunError`, `parseModel`.

@@ -9,6 +9,7 @@ import type { LoadedConfig } from "../config/load.js";
 import type { Forge, IssueComment } from "../forge/github.js";
 import { STATUS_MARKER } from "../forge/github.js";
 import { runItem } from "./runner.js";
+import { mergeGateTiming } from "../stations/merge-gate.js";
 import type { AgentRuntime, StationRunOptions, StationRunResult } from "../runtime/types.js";
 import { Store } from "../state/store.js";
 import { git } from "../workspace/git.js";
@@ -1473,5 +1474,57 @@ describe("merge gate (Phase 4, local git, mock runtime/forge)", () => {
     expect(resumed.state).toBe("awaiting_merge");
     expect(forge.merges).toHaveLength(0);
     expect(forge.comments.some((c) => c.body.includes("pushed commit sha not recorded"))).toBe(true);
+  });
+});
+
+describe("merge gate CI registration race (live #32 finding)", () => {
+  const savedTiming = { ...mergeGateTiming };
+  afterEach(() => {
+    Object.assign(mergeGateTiming, savedTiming);
+  });
+
+  /** Commit a GitHub Actions workflow into the harness origin so the shipped tree declares CI. */
+  function addWorkflows(h: Harness): void {
+    const dir = path.join(h.root, ".github", "workflows");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "ci.yml"), "name: CI\non: [push, pull_request]\njobs: {}\n");
+    sh("git add -A && git commit -m ci && git push origin main", h.root);
+  }
+  const headOf = (h: Harness, issue: number) => () => git(["rev-parse", "HEAD"], worktreePath("acme-widget", issue));
+  const evidenceMode = { gates: { plan: "approval", merge: "evidence" } };
+
+  it("repo declares CI but no checks registered yet: wait, then escalate — never merge on 'none'", async () => {
+    mergeGateTiming.ciPollMs = 1;
+    mergeGateTiming.ciTimeoutMs = 30;
+    const h = harness(evidenceMode);
+    active = h;
+    addWorkflows(h);
+    const forge = mockForge([], undefined, undefined, { headSha: headOf(h, 55), ci: "none" });
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
+      55,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("awaiting_merge");
+    expect(forge.merges).toHaveLength(0);
+    expect(forge.ciCalls).toBeGreaterThan(1);
+    expect(forge.comments.some((c) => c.body.includes("have not registered"))).toBe(true);
+  });
+
+  it("repo declares CI and checks register late: the gate waits and merges on green", async () => {
+    mergeGateTiming.ciPollMs = 1;
+    mergeGateTiming.ciTimeoutMs = 1000;
+    const h = harness(evidenceMode);
+    active = h;
+    addWorkflows(h);
+    const forge = mockForge([], undefined, undefined, { headSha: headOf(h, 56), ci: "pendingOnce" });
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
+      56,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state, item.error ?? "no error detail").toBe("done");
+    expect(forge.ciCalls).toBeGreaterThanOrEqual(2);
+    expect(forge.merges).toHaveLength(1);
   });
 });

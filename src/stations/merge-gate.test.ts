@@ -75,4 +75,30 @@ describe("waitForCi", () => {
     const red = fakeForge([{ runs: [], combined: { state: "failure", totalCount: 1 } }]);
     expect((await waitForCi(red, "sha", fast)).state).toBe("failure");
   });
+
+  // The live dogfood (#32 → PR #34) exposed a registration race: GitHub Actions
+  // had not registered check runs yet when the gate first polled, so "none"
+  // (no CI) let the merge through before CI ran. When the repo declares CI,
+  // "no checks YET" must wait, never pass.
+  it("expectChecks: absent checks are pending, never 'none' — waits for registration", async () => {
+    const forge = fakeForge([{ runs: [] }]);
+    const r = await waitForCi(forge, "sha", { ...fast, timeoutMs: 20, expectChecks: true });
+    expect(r.state).toBe("pending");
+    expect(r.timedOut).toBe(true);
+    expect(forge.calls()).toBeGreaterThan(1);
+  });
+
+  it("expectChecks: checks that register late still reach success", async () => {
+    const forge = fakeForge([{ runs: [] }, { runs: [] }, { runs: [run("completed", "success")] }]);
+    const r = await waitForCi(forge, "sha", { ...fast, expectChecks: true });
+    expect(r.state).toBe("success");
+    expect(forge.calls()).toBe(3);
+  });
+
+  it("without expectChecks, absent checks remain 'none' (project-agnostic)", async () => {
+    const forge = fakeForge([{ runs: [] }]);
+    const r = await waitForCi(forge, "sha", fast);
+    expect(r.state).toBe("none");
+    expect(forge.calls()).toBe(1);
+  });
 });

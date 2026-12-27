@@ -22,6 +22,11 @@ behavior: PR opens, item ends `done`, the owner merges.
   artifacts): item pauses at `awaiting_merge`, issue comment lists the blockers.
   A waiting `do` polls PR state: human merges → `done`; PR closed → `cancelled`.
   `--no-wait` exits at the pause.
+- CI registration race (live #32 finding): when the shipped tree declares
+  GitHub Actions workflows (tracked `.github/workflows/*.yml|yaml`), "no checks
+  yet" at the first poll waits for registration instead of passing as "none";
+  budget timeout escalates. Repos without workflows keep the project-agnostic
+  "none" fallback.
 - `--auto-approve` skips the plan gate only — never the merge gate.
 
 ## How to get to it (user POV)
@@ -65,3 +70,4 @@ is a pre-flighted dogfood run, not a skill exercise.
   the station escalates to `awaiting_merge` with the HTTP reason; it never
   retries blindly and never edits repo rules or AGENTS.md.
 - CI wait is bounded (15 min, 30 s polls); timeout escalates, never merges.
+  With workflows declared, absent checks wait for registration (never "none").
