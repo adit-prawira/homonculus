@@ -7,8 +7,8 @@
 ## Sub-features
 
 - `status`: per item prints `repo#issue`, state, fix/review cycle counts (when
-  > 0), PR URL (when set), title, last-updated timestamp. Optional issue
-  argument filters to one item.
+  > 0), `risk:<class>` (when set by plan-judge), PR URL (when set), title,
+  last-updated timestamp. Optional issue argument filters to one item.
 - `status` outside a configured repo falls back to showing ALL items in the
   store (config load failure is swallowed); inside one it scopes to that repo.
 - `logs`: last N events (default 50, `--tail`), oldest-first, with station tag

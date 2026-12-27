@@ -290,10 +290,11 @@ describe("statusCommand", () => {
       prUrl: null,
       fixCycles: 0,
       reviewCycles: 0,
+      riskClass: null,
       mergedSha: null,
       mergeMethod: null,
     });
-    expect(Object.keys(parsed[0])).toEqual(["repo", "issue", "state", "title", "prUrl", "fixCycles", "reviewCycles", "mergedSha", "mergeMethod"]);
+    expect(Object.keys(parsed[0])).toEqual(["repo", "issue", "state", "title", "prUrl", "fixCycles", "reviewCycles", "riskClass", "mergedSha", "mergeMethod"]);
   });
 
   it("prints a single-issue JSON result as an array", () => {
@@ -310,6 +311,7 @@ describe("statusCommand", () => {
         prUrl: null,
         fixCycles: 0,
         reviewCycles: 0,
+        riskClass: null,
         mergedSha: null,
         mergeMethod: null,
       },
@@ -341,6 +343,7 @@ describe("statusCommand", () => {
         fixCycles: 2,
         reviewCycles: 1,
         state: "verify",
+        riskClass: "high",
         mergedSha: "abc1234def",
         mergeMethod: "squash",
       });
@@ -359,9 +362,38 @@ describe("statusCommand", () => {
         prUrl: "https://github.com/o/r/pull/1",
         fixCycles: 2,
         reviewCycles: 1,
+        riskClass: "high",
         mergedSha: "abc1234def",
         mergeMethod: "squash",
       },
     ]);
+  });
+
+  it("shows the risk segment between cycles and PR when riskClass is set", () => {
+    seedStore();
+    const store = new Store(path.join(home, "state.db"));
+    try {
+      store.patchItem("o/r", 5, {
+        riskClass: "high",
+        fixCycles: 2,
+        reviewCycles: 1,
+        prUrl: "https://github.com/o/r/pull/1",
+      });
+    } finally {
+      store.close();
+    }
+
+    statusCommand(undefined, { cwd: home });
+
+    expect(output()).toContain(" · risk:high");
+    expect(output()).toContain("fix:2 review:1 · risk:high · https://github.com/o/r/pull/1");
+  });
+
+  it("omits the risk segment for legacy items with no riskClass", () => {
+    seedStore();
+    statusCommand(undefined, { cwd: home });
+
+    expect(output()).toContain("o/r#5");
+    expect(output()).not.toContain("risk:");
   });
 });
