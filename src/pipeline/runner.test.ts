@@ -4,6 +4,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseConfig } from "../config/schema.js";
+import { worktreePath } from "../config/paths.js";
 import type { LoadedConfig } from "../config/load.js";
 import type { Forge, IssueComment } from "../forge/github.js";
 import { STATUS_MARKER } from "../forge/github.js";
@@ -82,6 +83,8 @@ function mockRuntime(
     proofInWorktree?: boolean;
     onBehavior?: (worktree: string, artifactsDir: string) => void;
     onReview?: (worktree: string) => void;
+    planJudgeRisk?: "low" | "medium" | "high";
+    reviewApproved?: boolean;
   } = {},
 ): AgentRuntime {
   return {
@@ -93,13 +96,14 @@ function mockRuntime(
       } else if (station === "plan") {
         out = { title: "Add output file", summary: "write a file", plan: "# Plan\nCreate output.txt", testStrategy: "test -f output.txt", risks: [] };
       } else if (station === "plan_judge") {
-        out = { risk: "low", planSound: true, findings: [], probes: [], summary: "plan sound" };
+        out = { risk: opts.planJudgeRisk ?? "low", planSound: true, findings: [], probes: [], summary: "plan sound" };
       } else if (station === "execute") {
         if (opts.executeWrites !== false) fs.writeFileSync(path.join(o.directory, "output.txt"), "done\n");
         out = { summary: "wrote output.txt", changes: ["output.txt"] };
       } else if (station === "review") {
         opts.onReview?.(o.directory);
-        out = { approved: true, blocking: [], notes: [], review: "looks good" };
+        const approved = opts.reviewApproved ?? true;
+        out = { approved, blocking: approved ? [] : ["blocking bug"], notes: [], review: approved ? "looks good" : "found a bug" };
       } else if (station === "verify_behavior") {
         // The artifact-existence floor requires the claimed proof file to really exist.
         const dir = o.prompt.match(/Write proof artifacts into: (.+)/)?.[1]?.trim();
@@ -124,14 +128,42 @@ function mockRuntime(
   };
 }
 
+interface MockMergeOpts {
+  /** Lazy PR head sha; defaults to a sentinel. Evidence-mode tests bind the real worktree HEAD. */
+  headSha?: () => string;
+  /** CI behavior on the PR head. "pendingOnce" flips to success after the first poll. */
+  ci?: "none" | "success" | "failure" | "pending" | "pendingOnce";
+  /** HTTP status mergePR throws (GitHub refusal). */
+  refuse?: number;
+}
+
 function mockForge(
   comments: IssueComment[] = [],
   onListComments?: () => void,
   collaborators?: Set<string>,
-): Forge & { comments: IssueComment[]; prs: { title: string }[] } {
-  const state = { comments: [...comments], prs: [] as { title: string }[] };
+  mergeOpts: MockMergeOpts = {},
+): Forge & {
+  comments: IssueComment[];
+  prs: { title: string }[];
+  merges: { number: number; method: string; sha: string }[];
+  prState: { state: string; merged: boolean; mergeCommitSha: string | null };
+  ciCalls: number;
+} {
+  const state = {
+    comments: [...comments],
+    prs: [] as { title: string }[],
+    merges: [] as { number: number; method: string; sha: string }[],
+    prState: { state: "open", merged: false, mergeCommitSha: null as string | null },
+    ciCalls: 0,
+  };
+  const ci = mergeOpts.ci ?? "none";
   const forge = {
     ...state,
+    // Getter: ciCalls is a number, so the spread above copies it by value; the
+    // live counter must be read through state.
+    get ciCalls() {
+      return state.ciCalls;
+    },
     owner: "acme",
     name: "widget",
     repo: "acme/widget",
@@ -161,8 +193,52 @@ function mockForge(
       state.prs.push({ title: o.title });
       return { number: 42, url: "https://github.com/acme/widget/pull/42" };
     },
+    async getPR(n: number) {
+      return {
+        number: n,
+        url: "https://github.com/acme/widget/pull/42",
+        state: state.prState.state,
+        merged: state.prState.merged,
+        headSha: mergeOpts.headSha ? mergeOpts.headSha() : "mock-head-sha",
+        mergeCommitSha: state.prState.mergeCommitSha,
+        mergeable: true,
+        mergeableState: "clean",
+      };
+    },
+    async checkRuns() {
+      state.ciCalls++;
+      if (ci === "success") return [{ name: "ci", status: "completed", conclusion: "success" }];
+      if (ci === "failure") return [{ name: "ci", status: "completed", conclusion: "failure" }];
+      if (ci === "pending") return [{ name: "ci", status: "in_progress", conclusion: null }];
+      if (ci === "pendingOnce") {
+        return state.ciCalls === 1
+          ? [{ name: "ci", status: "in_progress", conclusion: null }]
+          : [{ name: "ci", status: "completed", conclusion: "success" }];
+      }
+      return [];
+    },
+    async combinedStatus() {
+      return { state: "pending", totalCount: 0 };
+    },
+    async mergePR(n: number, o: { method: string; sha: string }) {
+      if (mergeOpts.refuse) {
+        const err = new Error("GitHub refused the merge") as Error & { status: number };
+        err.status = mergeOpts.refuse;
+        throw err;
+      }
+      state.merges.push({ number: n, method: o.method, sha: o.sha });
+      state.prState.merged = true;
+      state.prState.mergeCommitSha = "merge-commit-sha";
+      return { sha: "merge-commit-sha" };
+    },
   };
-  return forge as unknown as Forge & { comments: IssueComment[]; prs: { title: string }[] };
+  return forge as unknown as Forge & {
+    comments: IssueComment[];
+    prs: { title: string }[];
+    merges: { number: number; method: string; sha: string }[];
+    prState: { state: string; merged: boolean; mergeCommitSha: string | null };
+    ciCalls: number;
+  };
 }
 
 let active: Harness | null = null;
@@ -1166,5 +1242,236 @@ describe("adversarial review end-to-end (local git, mock seats, REAL factory re-
     expect(report.seats.every((s: any) => s.status === "failed")).toBe(true);
     const evidence = h.store.evidence("acme/widget", 26).find((e) => e.station === "review");
     expect(evidence?.verdict).toBe("inconclusive");
+  });
+});
+
+describe("merge gate (Phase 4, local git, mock runtime/forge)", () => {
+  /** Bind the mock PR head to the real pushed commit in the item worktree. */
+  const headOf = (h: Harness, issue: number) => () => git(["rev-parse", "HEAD"], worktreePath("acme-widget", issue));
+  const evidenceMode = { gates: { plan: "approval", merge: "evidence" } };
+  const artifact = (h: Harness, issue: number, name: string) => path.join(h.home, "items", "acme-widget", String(issue), name);
+
+  it("mode off (default): behavior unchanged — PR opens, nothing merges", async () => {
+    const h = harness();
+    active = h;
+    const forge = mockForge();
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
+      40,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("done");
+    expect(forge.merges).toHaveLength(0);
+    expect(item.mergedSha).toBeNull();
+    expect(fs.existsSync(artifact(h, 40, "merge-gate.json"))).toBe(false);
+    expect(h.store.evidence("acme/widget", 40).some((e) => e.station === "merge_gate")).toBe(false);
+  });
+
+  it("mode on + low risk + checks + CI none: the factory actually merges", async () => {
+    const h = harness(evidenceMode);
+    active = h;
+    const forge = mockForge([], undefined, undefined, { headSha: headOf(h, 41) });
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
+      41,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state, item.error ?? "no error detail").toBe("done");
+    expect(forge.merges).toHaveLength(1);
+    expect(forge.merges[0]!.method).toBe("squash");
+    expect(forge.merges[0]!.sha).toBe(git(["rev-parse", "HEAD"], worktreePath("acme-widget", 41)));
+    expect(item.mergedSha).toBe("merge-commit-sha");
+    expect(item.mergeMethod).toBe("squash");
+    expect(fs.existsSync(artifact(h, 41, "merge.json"))).toBe(true);
+    expect(forge.comments.some((c) => c.body.includes("merged autonomously"))).toBe(true);
+    const evidence = h.store.evidence("acme/widget", 41).find((e) => e.station === "merge_gate");
+    expect(evidence?.verdict).toBe("verified");
+  });
+
+  it("mode on + CI green: merges after the checks pass", async () => {
+    const h = harness(evidenceMode);
+    active = h;
+    const forge = mockForge([], undefined, undefined, { headSha: headOf(h, 42), ci: "success" });
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
+      42,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state, item.error ?? "no error detail").toBe("done");
+    expect(forge.ciCalls).toBeGreaterThan(0);
+    expect(forge.merges).toHaveLength(1);
+  });
+
+  it("checks floor: no configured commands never auto-merges", async () => {
+    const h = harness({ ...evidenceMode, commands: {} });
+    active = h;
+    const forge = mockForge([], undefined, undefined, { headSha: headOf(h, 43) });
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
+      43,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("awaiting_merge");
+    expect(forge.merges).toHaveLength(0);
+    expect(forge.comments.some((c) => c.body.includes("no verify commands configured"))).toBe(true);
+  });
+
+  it("rung floor: medium risk without behavioral proof is inconclusive, never a merge", async () => {
+    const h = harness(evidenceMode);
+    active = h;
+    const forge = mockForge([], undefined, undefined, { headSha: headOf(h, 44) });
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime({ planJudgeRisk: "medium" }), forge, loaded: h.loaded },
+      44,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("awaiting_merge");
+    expect(forge.merges).toHaveLength(0);
+    expect(forge.comments.some((c) => c.body.includes("below required rung 5"))).toBe(true);
+  });
+
+  it("high risk never auto-merges, even with behavioral proof — and --auto-approve cannot skip it", async () => {
+    const h = harness(evidenceMode, true);
+    active = h;
+    const forge = mockForge([], undefined, undefined, { headSha: headOf(h, 45) });
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime({ planJudgeRisk: "high" }), forge, loaded: h.loaded },
+      45,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("awaiting_merge");
+    expect(forge.merges).toHaveLength(0);
+    expect(forge.comments.some((c) => c.body.includes("high risk"))).toBe(true);
+  });
+
+  it("review budget exhaustion ships findings but never auto-merges", async () => {
+    const h = harness({ ...evidenceMode, review: { maxReviewCycles: 0 } });
+    active = h;
+    const forge = mockForge([], undefined, undefined, { headSha: headOf(h, 46) });
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime({ reviewApproved: false }), forge, loaded: h.loaded },
+      46,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("awaiting_merge");
+    expect(forge.merges).toHaveLength(0);
+    expect(forge.comments.some((c) => c.body.includes("REVIEW not_verified"))).toBe(true);
+  });
+
+  it("CI failure escalates; the factory never merges red", async () => {
+    const h = harness(evidenceMode);
+    active = h;
+    const forge = mockForge([], undefined, undefined, { headSha: headOf(h, 47), ci: "failure" });
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
+      47,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("awaiting_merge");
+    expect(forge.merges).toHaveLength(0);
+    expect(forge.comments.some((c) => c.body.includes("CI:"))).toBe(true);
+  });
+
+  it("head mismatch: a moving PR head is never merged", async () => {
+    const h = harness(evidenceMode);
+    active = h;
+    const forge = mockForge([], undefined, undefined, { headSha: () => "someone-elses-sha" });
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
+      48,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("awaiting_merge");
+    expect(forge.merges).toHaveLength(0);
+    expect(forge.comments.some((c) => c.body.includes("differs from the shipped commit"))).toBe(true);
+  });
+
+  it("GitHub refusal escalates instead of crashing or retrying", async () => {
+    const h = harness(evidenceMode);
+    active = h;
+    const forge = mockForge([], undefined, undefined, { headSha: headOf(h, 49), refuse: 405 });
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
+      49,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state).toBe("awaiting_merge");
+    expect(forge.merges).toHaveLength(0);
+    expect(forge.comments.some((c) => c.body.includes("GitHub refused the merge"))).toBe(true);
+  });
+
+  it("mergeMethod rebase is honored", async () => {
+    const h = harness({ gates: { plan: "approval", merge: "evidence", mergeMethod: "rebase" } });
+    active = h;
+    const forge = mockForge([], undefined, undefined, { headSha: headOf(h, 50) });
+    const item = await runItem(
+      { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded },
+      50,
+      { autoApprove: true, wait: false },
+    );
+    expect(item.state, item.error ?? "no error detail").toBe("done");
+    expect(forge.merges[0]!.method).toBe("rebase");
+    expect(item.mergeMethod).toBe("rebase");
+  });
+
+  it("awaiting_merge reconciles a human merge to done", async () => {
+    const h = harness(evidenceMode);
+    active = h;
+    const forge = mockForge([], undefined, undefined, { headSha: headOf(h, 51), ci: "failure" });
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 51, { autoApprove: true, wait: false });
+    expect(paused.state).toBe("awaiting_merge");
+    // The human merges on GitHub.
+    forge.prState.merged = true;
+    forge.prState.mergeCommitSha = "human-merge-sha";
+    const resumed = await runItem(deps, 51, { wait: false });
+    expect(resumed.state).toBe("done");
+    expect(forge.merges).toHaveLength(0); // the factory never merged
+    expect(forge.comments.some((c) => c.body.includes("PR merged by human"))).toBe(true);
+  });
+
+  it("awaiting_merge reconciles a closed PR to cancelled", async () => {
+    const h = harness(evidenceMode);
+    active = h;
+    const forge = mockForge([], undefined, undefined, { headSha: headOf(h, 52), ci: "failure" });
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 52, { autoApprove: true, wait: false });
+    expect(paused.state).toBe("awaiting_merge");
+    forge.prState.state = "closed";
+    const resumed = await runItem(deps, 52, { wait: false });
+    expect(resumed.state).toBe("cancelled");
+    expect(forge.merges).toHaveLength(0);
+  });
+
+  it("resume at merge_gate after an external merge reconciles without double-merging", async () => {
+    const h = harness(evidenceMode);
+    active = h;
+    const forge = mockForge([], undefined, undefined, { headSha: headOf(h, 53), ci: "failure" });
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 53, { autoApprove: true, wait: false });
+    expect(paused.state).toBe("awaiting_merge");
+    // Simulate a crash-resume back at the gate with the PR already merged.
+    forge.prState.merged = true;
+    forge.prState.mergeCommitSha = "external-merge-sha";
+    h.store.patchItem("acme/widget", 53, { state: "merge_gate" });
+    const resumed = await runItem(deps, 53, { wait: false });
+    expect(resumed.state).toBe("done");
+    expect(forge.merges).toHaveLength(0);
+    expect(resumed.mergedSha).toBe("external-merge-sha");
+  });
+
+  it("legacy pr.json without a pushed sha escalates; the merge cannot be bound", async () => {
+    const h = harness(evidenceMode);
+    active = h;
+    const forge = mockForge([], undefined, undefined, { headSha: headOf(h, 54), ci: "failure" });
+    const deps = { store: h.store, runtime: mockRuntime(), forge, loaded: h.loaded };
+    const paused = await runItem(deps, 54, { autoApprove: true, wait: false });
+    expect(paused.state).toBe("awaiting_merge");
+    fs.writeFileSync(artifact(h, 54, "pr.json"), JSON.stringify({ number: 42, url: "https://github.com/acme/widget/pull/42" }));
+    h.store.patchItem("acme/widget", 54, { state: "merge_gate" });
+    const resumed = await runItem(deps, 54, { wait: false });
+    expect(resumed.state).toBe("awaiting_merge");
+    expect(forge.merges).toHaveLength(0);
+    expect(forge.comments.some((c) => c.body.includes("pushed commit sha not recorded"))).toBe(true);
   });
 });

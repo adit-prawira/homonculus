@@ -4,14 +4,16 @@ A project-agnostic **software factory**. Give it a GitHub issue; it drives the w
 through a pipeline of AI agent stations and hands you a reviewed pull request.
 
 ```
-GitHub issue ──▶ SPEC ─▶ PLAN ─▶ PLAN-JUDGE ─▶ [approval gate] ─▶ EXECUTE ─▶ VERIFY ⇄ FIX ─▶ VERIFY-BEHAVIOR ─▶ REVIEW ─▶ PR ─▶ [human merge]
+GitHub issue ──▶ SPEC ─▶ PLAN ─▶ PLAN-JUDGE ─▶ [approval gate] ─▶ EXECUTE ─▶ VERIFY ⇄ FIX ─▶ VERIFY-BEHAVIOR ─▶ REVIEW ─▶ PR ─▶ [merge gate] ─▶ done
 ```
 
 The factory orchestrates [OpenCode](https://opencode.ai) agents as workers. It never
 assumes your stack: each target repo declares its own build/test/lint commands, and the
 agents read the repo's own conventions. **Verification is deterministic** — the factory
 runs your commands itself, so "tests pass" is a fact, not an agent's claim. Humans stay
-in control at two gates: approving the plan, and merging the PR.
+in control at two gates — approving the plan, and merging the PR — and each gate can be
+automated independently (`gates.plan`, `gates.merge`) once evidence earns it. Both
+default to human.
 
 ## How it works
 
@@ -28,6 +30,7 @@ in a disposable git worktree, with a tailored system prompt and permission profi
 | **VERIFY-BEHAVIOR** | Drives the real app via the repo's verification skill (`homonculus verify init` generates one). Opt-in; records rung-5 evidence or an honest inconclusive gap. | behavior (run, no source edits) |
 | **REVIEW** | `single`: a fresh read-only session reviews the diff (rung 2). `adversarial`: multi-model adversaries + a blast-radius pass; the factory re-runs every claimed repro against the real artifact and a judge adjudicates claimed-vs-actual (rung 4). Blocking findings loop back to EXECUTE; inconclusive escalates. | read-only / behavior |
 | **PR** | Commit, push, open a PR with spec/plan/verification/review evidence, link the issue. | forge API |
+| **MERGE-GATE** | In `gates.merge: "evidence"` mode: the factory merges the PR itself only when the latest evidence meets the risk-scaled rung, configured checks passed, and CI is green; otherwise it escalates to human review + merge (`awaiting_merge`). Deterministic factory code — no model credits. Default `human` mode skips this station entirely. | forge API |
 
 Every item has a full audit trail (events, sessions, cost, command logs) and is
 **resumable** — re-run `homonculus do <issue>` after a crash, a rejection, or a
@@ -81,7 +84,7 @@ homonculus approve 123     # locally; a waiting `do` continues automatically
 ```
 
 When verification and review pass, the factory opens a PR and comments the link on the
-issue. You review and merge.
+issue. With the default `gates.merge: "human"`, you review and merge.
 
 ```sh
 homonculus status          # all items and their states
@@ -109,7 +112,11 @@ at the gate instead of polling), `--cwd <dir>` (target a different repo), `-v` (
     "typecheck": "npm run typecheck",
     "build": "npm run build"
   },
-  "gates": { "plan": "human" },  // "human" (always approve) | "evidence" (judge auto-approves at the risk-required rung)
+  "gates": {
+    "plan": "human",               // "human" (always approve) | "evidence" (judge auto-approves at the risk-required rung)
+    "merge": "human",              // "human" (owner reviews + merges) | "evidence" (factory merges when evidence clears the risk-scaled bar)
+    "mergeMethod": "squash"        // "squash" | "rebase" — used when gates.merge="evidence"; never merge commits
+  },
   "verify": { "maxFixCycles": 3, "commandTimeoutMin": 20 },
   "review": {
     "maxReviewCycles": 1,
@@ -147,6 +154,21 @@ always route to human approval — a maybe never earns autonomy. The risk class 
 downstream rigor (high risk forces behavioral verification). Default stays `human` until
 the judge is trusted.
 
+**Automating the merge gate (`gates.merge: "evidence"`):** after the PR opens, the
+MERGE-GATE station decides whether the factory may merge it. The gate keys on **rung,
+never verdict alone**: the strongest latest evidence across VERIFY / VERIFY-BEHAVIOR /
+REVIEW must reach `confidence.requiredRung[risk]`, every required check must have passed
+(verify, review, and behavioral proof when required), and at least one verify command must
+be configured — no checks, no auto-merge. High-risk and unknown-risk items always route to
+the owner. When the gate is confident, the factory waits for GitHub CI green on the PR
+head (bounded; repos without CI fall back to the local checks), binds the merge to exactly
+the commit it pushed, and merges via `gates.mergeMethod` (squash/rebase only). Anything
+unsure — inconclusive evidence, red or pending CI, a moved head, a GitHub refusal — pauses
+at `awaiting_merge` and asks you to review and merge; a waiting `do` detects your merge
+automatically. `--auto-approve` skips the **plan** gate only, never the merge gate.
+Default stays `human`: enabling auto-merge for a repo is the owner's explicit choice, and
+the factory never edits a repo's agent git rules (e.g. AGENTS.md) to get there.
+
 ## Where state lives
 
 Nothing is written into your target repo except `homonculus.json` (commit it). All
@@ -167,7 +189,7 @@ src/
   config/      zod schema, loader, central paths
   state/       SQLite store: items, events, sessions
   pipeline/    pure state machine + the runner (gates, fix loops, resume, escalation)
-  stations/    spec, plan, plan-judge, execute, verify, review, pr + prompts + structured output
+  stations/    spec, plan, plan-judge, execute, verify, review, pr, merge-gate + prompts + structured output
   runtime/     AgentRuntime seam + OpenCode V2 implementation
   workspace/   git helpers + worktree/commit/push
   forge/       GitHub client (issues, comments, PRs) + approval parsing
@@ -188,8 +210,9 @@ npm run typecheck
 
 The integration tests (`src/pipeline/runner.test.ts`) run the whole pipeline against a
 real local git repo (bare origin, worktree, commit, push) with a mock runtime and forge —
-covering the happy path, approval gate + resume, comment approval/rejection, and fix-budget
-escalation, without touching the network.
+covering the happy path, approval gate + resume, comment approval/rejection, fix-budget
+escalation, and the merge gate (toggle, rung/checks floors, CI, head binding, refusal,
+awaiting_merge reconciliation), without touching the network.
 
 A fast-check property (`src/pipeline/commit-scope.prop.test.ts`) locks the commit-scope
 invariant: for arbitrary setup-induced dirt and execute changes, the shipped commit

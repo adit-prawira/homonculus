@@ -33,6 +33,14 @@ export {
   type PlanJudgeFacts,
   type PlanGateResult,
 } from "./pipeline/plan-verdict.js";
+export {
+  mergeGate,
+  type MergeGateMode,
+  type MergeGateDecision,
+  type MergeGateFacts,
+  type MergeGateResult,
+  type StationEvidenceFact,
+} from "./pipeline/merge-verdict.js";
 export { trailLog, trailPath } from "./pipeline/trail.js";
 export {
   aggregateReview,
@@ -47,5 +55,5 @@ export {
 export { discoverVerificationSkill, type VerificationSkill } from "./stations/verification-skill.js";
 export { OpenCodeRuntime } from "./runtime/opencode.js";
 export type { AgentRuntime, StationRunOptions, StationRunResult, RuntimeEvent } from "./runtime/types.js";
-export { Forge, findDecision, resolveGitHubToken } from "./forge/github.js";
+export { Forge, findDecision, resolveGitHubToken, aggregateCi, type CiState, type CheckRun, type CombinedStatus, type PullRequestInfo } from "./forge/github.js";
 export { ensureWorktree, removeWorktree, commitAll, pushBranch, worktreeSnapshot, restoreWorktree, capturePatch } from "./workspace/worktree.js";

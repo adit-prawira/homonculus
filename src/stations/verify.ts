@@ -21,7 +21,7 @@ export interface VerifyReport {
 }
 
 /** Commands the factory runs itself, in order. Only configured ones run. */
-const CHECKS = ["typecheck", "lint", "build", "test"] as const;
+export const CHECKS = ["typecheck", "lint", "build", "test"] as const;
 
 /**
  * VERIFY is deterministic: the factory runs the project's own commands and

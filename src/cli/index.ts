@@ -59,7 +59,7 @@ program
   .command("do <issue>")
   .description("drive one GitHub issue through the factory: spec → plan → approval → execute → verify → review → PR")
   .option("--auto-approve", "skip the plan approval gate for this run")
-  .option("--no-wait", "exit at the approval gate instead of polling for approval")
+  .option("--no-wait", "exit at the approval/merge gate instead of polling")
   .action(wrap(function (this: Command, issue: string) {
     return doCommand(issue, globals(this));
   }));

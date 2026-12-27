@@ -22,6 +22,10 @@ export interface ItemRow {
   error: string | null;
   /** Risk class assigned by the plan-judge (Phase 3); null for legacy items. */
   riskClass: RiskClass | null;
+  /** SHA of the merge commit when the evidence gate merged the PR (Phase 4); null otherwise. */
+  mergedSha: string | null;
+  /** Method used for the autonomous merge (squash/rebase); null when not auto-merged. */
+  mergeMethod: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -78,6 +82,8 @@ type RawItem = {
   last_station: string | null;
   error: string | null;
   risk_class: string | null;
+  merged_sha: string | null;
+  merge_method: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -100,6 +106,8 @@ function toItem(r: RawItem): ItemRow {
     lastStation: r.last_station,
     error: r.error,
     riskClass: (r.risk_class as RiskClass | null) ?? null,
+    mergedSha: r.merged_sha ?? null,
+    mergeMethod: r.merge_method ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -123,6 +131,8 @@ CREATE TABLE IF NOT EXISTS items (
   last_station TEXT,
   error TEXT,
   risk_class TEXT,
+  merged_sha TEXT,
+  merge_method TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   PRIMARY KEY (repo, issue)
@@ -180,6 +190,8 @@ export type ItemPatch = Partial<
     | "lastStation"
     | "error"
     | "riskClass"
+    | "mergedSha"
+    | "mergeMethod"
   >
 >;
 
@@ -198,6 +210,8 @@ const PATCH_COLUMNS: Record<keyof ItemPatch, string> = {
   lastStation: "last_station",
   error: "error",
   riskClass: "risk_class",
+  mergedSha: "merged_sha",
+  mergeMethod: "merge_method",
 };
 
 export class Store {
@@ -214,6 +228,12 @@ export class Store {
     }
     if (!cols.some((c) => c.name === "risk_class")) {
       this.db.exec("ALTER TABLE items ADD COLUMN risk_class TEXT");
+    }
+    if (!cols.some((c) => c.name === "merged_sha")) {
+      this.db.exec("ALTER TABLE items ADD COLUMN merged_sha TEXT");
+    }
+    if (!cols.some((c) => c.name === "merge_method")) {
+      this.db.exec("ALTER TABLE items ADD COLUMN merge_method TEXT");
     }
   }
 

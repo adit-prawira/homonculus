@@ -29,6 +29,16 @@ describe("config schema", () => {
     expect(() => parseConfig({ gates: { plan: "auto" } })).toThrow();
   });
 
+  it("gates.merge defaults to human (off) and accepts evidence; mergeMethod defaults to squash", () => {
+    const c = parseConfig({});
+    expect(c.gates.merge).toBe("human");
+    expect(c.gates.mergeMethod).toBe("squash");
+    expect(parseConfig({ gates: { merge: "evidence" } }).gates.merge).toBe("evidence");
+    expect(parseConfig({ gates: { merge: "evidence", mergeMethod: "rebase" } }).gates.mergeMethod).toBe("rebase");
+    expect(() => parseConfig({ gates: { merge: "auto" } })).toThrow();
+    expect(() => parseConfig({ gates: { mergeMethod: "merge" } })).toThrow();
+  });
+
   it("keeps arbitrary language commands", () => {
     const c = parseConfig({ commands: { setup: "cargo fetch", test: "cargo test", lint: "cargo clippy" } });
     expect(c.commands.test).toBe("cargo test");

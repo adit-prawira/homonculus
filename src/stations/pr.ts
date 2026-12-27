@@ -146,6 +146,7 @@ export async function prStation(ctx: StationContext): Promise<StationResult> {
   }
 
   await pushBranch(ctx.worktree, ctx.branch);
+  const headSha = git(["rev-parse", "HEAD"], ctx.worktree);
 
   let pr = await ctx.forge.findOpenPR(ctx.branch);
   if (!pr) {
@@ -157,13 +158,15 @@ export async function prStation(ctx: StationContext): Promise<StationResult> {
     });
   }
   ctx.store.patchItem(ctx.repo, ctx.issue, { prNumber: pr.number, prUrl: pr.url });
-  writeArtifact(ctx, "pr.json", JSON.stringify(pr, null, 2));
+  // headSha binds a later evidence-gate merge to exactly the commit we pushed.
+  writeArtifact(ctx, "pr.json", JSON.stringify({ ...pr, headSha }, null, 2));
 
+  const evidenceMode = ctx.config.gates.merge === "evidence";
   await ctx.forge.comment(
     ctx.issue,
-    `${STATUS_MARKER}\n**homonculus — PR ready for review:** ${pr.url}\n\nPlan approved, implementation verified, automated review complete. A human merge is the final gate.`,
+    `${STATUS_MARKER}\n**homonculus — PR ready for review:** ${pr.url}\n\nPlan approved, implementation verified, automated review complete. ${evidenceMode ? "The evidence merge gate decides whether to merge or ask for human review." : "A human merge is the final gate."}`,
   );
 
   log.step("pr", pr.url);
-  return { outcome: "ok", detail: pr.url };
+  return { outcome: evidenceMode ? "merge" : "ok", detail: pr.url };
 }

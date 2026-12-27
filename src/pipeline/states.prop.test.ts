@@ -3,11 +3,12 @@ import { describe, expect, it } from "vitest";
 import { exhaustionResumeTarget, ITEM_STATES, PAUSED_STATES, TERMINAL_STATES, type ItemState } from "./states.js";
 
 // Independent oracle: the states the runner can resume from. This mirrors the
-// resume break rule in runner.ts (terminal, or paused other than awaiting_approval,
-// breaks immediately) — NOT the escalation implementation. A resume target outside
-// this set wedges resume: the runner restores it and breaks without progress.
+// resume break rule in runner.ts (terminal, or paused other than the polling
+// gates awaiting_approval/awaiting_merge, breaks immediately) — NOT the escalation
+// implementation. A resume target outside this set wedges resume: the runner
+// restores it and breaks without progress.
 function resumable(s: ItemState): boolean {
-  return !TERMINAL_STATES.has(s) && !(PAUSED_STATES.has(s) && s !== "awaiting_approval");
+  return !TERMINAL_STATES.has(s) && !(PAUSED_STATES.has(s) && s !== "awaiting_approval" && s !== "awaiting_merge");
 }
 
 const stateArb = fc.constantFrom(...ITEM_STATES);

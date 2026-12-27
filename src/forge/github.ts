@@ -180,4 +180,97 @@ export class Forge {
     });
     return { number: res.data.number, url: res.data.html_url };
   }
+
+  async getPR(number: number): Promise<PullRequestInfo> {
+    const res = await this.octokit.pulls.get({ owner: this.owner, repo: this.name, pull_number: number });
+    const d = res.data;
+    return {
+      number: d.number,
+      url: d.html_url,
+      state: d.state,
+      merged: d.merged,
+      headSha: d.head.sha,
+      mergeCommitSha: d.merge_commit_sha,
+      mergeable: d.mergeable,
+      mergeableState: d.mergeable_state,
+    };
+  }
+
+  /** Check runs (GitHub Actions etc.) on a ref. */
+  async checkRuns(ref: string): Promise<CheckRun[]> {
+    const data = await this.octokit.paginate(this.octokit.checks.listForRef, {
+      owner: this.owner,
+      repo: this.name,
+      ref,
+      per_page: 100,
+    });
+    return data.map((c) => ({ name: c.name, status: c.status, conclusion: c.conclusion }));
+  }
+
+  /** Combined commit status (external CI) on a ref. */
+  async combinedStatus(ref: string): Promise<CombinedStatus> {
+    const res = await this.octokit.repos.getCombinedStatusForRef({ owner: this.owner, repo: this.name, ref });
+    return { state: res.data.state, totalCount: res.data.total_count };
+  }
+
+  /**
+   * Merge a PR. `sha` binds the merge to the expected head: GitHub refuses if the
+   * head moved (history conservation at merge time). Refusals (405 not mergeable /
+   * method disallowed, 409 conflict or head mismatch) throw for the caller to
+   * escalate — the factory never blind-retries a merge.
+   */
+  async mergePR(number: number, opts: { method: "squash" | "rebase"; sha: string }): Promise<{ sha: string }> {
+    const res = await this.octokit.pulls.merge({
+      owner: this.owner,
+      repo: this.name,
+      pull_number: number,
+      merge_method: opts.method,
+      sha: opts.sha,
+    });
+    return { sha: res.data.sha };
+  }
+}
+
+export interface PullRequestInfo {
+  number: number;
+  url: string;
+  state: string;
+  merged: boolean;
+  headSha: string;
+  mergeCommitSha: string | null;
+  mergeable: boolean | null;
+  mergeableState: string | null;
+}
+
+export interface CheckRun {
+  name: string;
+  status: string;
+  conclusion: string | null;
+}
+
+export interface CombinedStatus {
+  state: string;
+  totalCount: number;
+}
+
+export type CiState = "none" | "pending" | "success" | "failure";
+
+/** Conclusions that count as green; anything else on a completed run is not green. */
+export const GREEN_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
+
+/**
+ * Pure CI aggregation for the merge gate's checks floor. Failure wins over
+ * pending (one red check dooms the merge — no waiting on the rest). No check
+ * runs and no commit statuses means the repo has no CI: "none", and the local
+ * configured-checks floor carries (project-agnostic).
+ */
+export function aggregateCi(runs: CheckRun[], combined: CombinedStatus): CiState {
+  if (runs.length === 0 && combined.totalCount === 0) return "none";
+  const runFailed = runs.some((r) => r.status === "completed" && !GREEN_CONCLUSIONS.has(r.conclusion ?? ""));
+  const statusFailed = combined.totalCount > 0 && (combined.state === "failure" || combined.state === "error");
+  if (runFailed || statusFailed) return "failure";
+  const runPending = runs.some((r) => r.status !== "completed");
+  const statusPending = combined.totalCount > 0 && combined.state === "pending";
+  if (runPending || statusPending) return "pending";
+  return "success";
 }

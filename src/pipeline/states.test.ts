@@ -85,10 +85,40 @@ describe("pipeline state machine", () => {
   });
 
   it("fails on station errors", () => {
-    for (const s of ["spec", "plan", "plan_judge", "execute", "verify", "review", "pr"] as const) {
+    for (const s of ["spec", "plan", "plan_judge", "execute", "verify", "review", "pr", "merge_gate"] as const) {
       const t = transition(s, "error", budget());
       expect(t.state).toBe("failed");
       expect(t.stop).toBe(true);
     }
+  });
+
+  it("evidence mode routes the shipped PR to the merge gate; human mode ends at done", () => {
+    const evidence = transition("pr", "merge", budget());
+    expect(evidence.state).toBe("merge_gate");
+    expect(evidence.stop).toBe(false);
+    const human = transition("pr", "ok", budget());
+    expect(human.state).toBe("done");
+    expect(human.stop).toBe(true);
+  });
+
+  it("merge gate: auto-merge ends done; insufficient evidence pauses at awaiting_merge", () => {
+    const merged = transition("merge_gate", "ok", budget());
+    expect(merged.state).toBe("done");
+    expect(merged.stop).toBe(true);
+    const gate = transition("merge_gate", "gate", budget());
+    expect(gate.state).toBe("awaiting_merge");
+    expect(gate.stop).toBe(true);
+  });
+
+  it("awaiting_merge reconciles the human action: merged ends done, closed cancels", () => {
+    const merged = transition("awaiting_merge", "merged", budget());
+    expect(merged.state).toBe("done");
+    expect(merged.stop).toBe(true);
+    const closed = transition("awaiting_merge", "closed", budget());
+    expect(closed.state).toBe("cancelled");
+    expect(closed.stop).toBe(true);
+    const waiting = transition("awaiting_merge", "ok", budget());
+    expect(waiting.state).toBe("awaiting_merge");
+    expect(waiting.stop).toBe(true);
   });
 });

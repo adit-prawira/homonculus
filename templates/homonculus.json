@@ -6,7 +6,7 @@
     "lint": "npm run lint",
     "typecheck": "npm run typecheck"
   },
-  "gates": { "plan": "approval" },
+  "gates": { "plan": "approval", "merge": "human" },
   "verify": { "maxFixCycles": 3, "commandTimeoutMin": 20 },
   "review": { "maxReviewCycles": 1, "mode": "single" },
   "conventions": ["AGENTS.md", "CLAUDE.md"]

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findDecision, PLAN_MARKER, STATUS_MARKER, type IssueComment } from "./github.js";
+import { aggregateCi, findDecision, PLAN_MARKER, STATUS_MARKER, type CheckRun, type IssueComment } from "./github.js";
 import { parseRemoteUrl } from "../workspace/git.js";
 
 const comment = (id: number, body: string): IssueComment => ({
@@ -147,5 +147,51 @@ describe("parseRemoteUrl", () => {
 
   it("returns null for non-github-style URLs", () => {
     expect(parseRemoteUrl("not a url")).toBeNull();
+  });
+});
+
+const run = (name: string, status: string, conclusion: string | null): CheckRun => ({ name, status, conclusion });
+
+describe("aggregateCi", () => {
+  it("no check runs and no commit statuses means no CI", () => {
+    expect(aggregateCi([], { state: "pending", totalCount: 0 })).toBe("none");
+  });
+
+  it("all green check runs succeed", () => {
+    expect(
+      aggregateCi([run("a", "completed", "success"), run("b", "completed", "neutral"), run("c", "completed", "skipped")], { state: "pending", totalCount: 0 }),
+    ).toBe("success");
+  });
+
+  it("any queued or in-progress run is pending", () => {
+    expect(aggregateCi([run("a", "completed", "success"), run("b", "in_progress", null)], { state: "pending", totalCount: 0 })).toBe("pending");
+    expect(aggregateCi([run("a", "queued", null)], { state: "pending", totalCount: 0 })).toBe("pending");
+  });
+
+  it("failure wins over pending: one red check dooms the merge", () => {
+    expect(
+      aggregateCi([run("a", "completed", "failure"), run("b", "in_progress", null)], { state: "pending", totalCount: 0 }),
+    ).toBe("failure");
+  });
+
+  it("non-green conclusions on completed runs are failures", () => {
+    for (const conclusion of ["failure", "cancelled", "timed_out", "action_required", null]) {
+      expect(aggregateCi([run("a", "completed", conclusion)], { state: "pending", totalCount: 0 })).toBe("failure");
+    }
+  });
+
+  it("combined commit status participates: success, pending, failure", () => {
+    expect(aggregateCi([], { state: "success", totalCount: 2 })).toBe("success");
+    expect(aggregateCi([], { state: "pending", totalCount: 2 })).toBe("pending");
+    expect(aggregateCi([], { state: "failure", totalCount: 2 })).toBe("failure");
+    expect(aggregateCi([], { state: "error", totalCount: 2 })).toBe("failure");
+  });
+
+  it("a red commit status dooms green check runs", () => {
+    expect(aggregateCi([run("a", "completed", "success")], { state: "failure", totalCount: 1 })).toBe("failure");
+  });
+
+  it("green check runs with pending commit status wait", () => {
+    expect(aggregateCi([run("a", "completed", "success")], { state: "pending", totalCount: 1 })).toBe("pending");
   });
 });

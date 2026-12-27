@@ -71,7 +71,7 @@ export function initCommand(opts: GlobalOpts & { force?: boolean }): void {
   const config = {
     intake: { label: "homonculus", pollIntervalSec: 60 },
     commands,
-    gates: { plan: "human" },
+    gates: { plan: "human", merge: "human" },
     verify: { maxFixCycles: 3, commandTimeoutMin: 20 },
     review: { maxReviewCycles: 1 },
     conventions: ["AGENTS.md", "CLAUDE.md"],
@@ -123,7 +123,7 @@ export async function doCommand(
   const forge = new Forge(owner!, name!);
   const runtime = new OpenCodeRuntime({ serverUrl: loaded.config.runtime.serverUrl });
 
-  log.info(`factory run: ${loaded.repo}#${issue} (gate: ${opts.autoApprove ? "auto-approve" : loaded.config.gates.plan})`);
+  log.info(`factory run: ${loaded.repo}#${issue} (plan gate: ${opts.autoApprove ? "auto-approve" : loaded.config.gates.plan} · merge gate: ${loaded.config.gates.merge})`);
   try {
     const item = await runItem(
       { store, runtime, forge, loaded },
@@ -147,6 +147,8 @@ export async function doCommand(
       process.exitCode = 1;
     } else if (item.state === "awaiting_approval") {
       log.info(`approve with: homonculus approve ${issue}  (or '/homonculus approve' on the issue)`);
+    } else if (item.state === "awaiting_merge") {
+      log.info(`merge gate escalated — review and merge: ${item.prUrl ?? "(PR pending)"} (a waiting 'do' detects the merge)`);
     }
   } finally {
     await runtime.close();
@@ -213,6 +215,8 @@ export function statusCommand(issueStr: string | undefined, opts: GlobalOpts & {
               prUrl: item.prUrl,
               fixCycles: item.fixCycles,
               reviewCycles: item.reviewCycles,
+              mergedSha: item.mergedSha,
+              mergeMethod: item.mergeMethod,
             })),
         ),
       );
@@ -226,8 +230,9 @@ export function statusCommand(issueStr: string | undefined, opts: GlobalOpts & {
       if (!item) continue;
       const cycles = item.fixCycles + item.reviewCycles > 0 ? ` · fix:${item.fixCycles} review:${item.reviewCycles}` : "";
       const pr = item.prUrl ? ` · ${item.prUrl}` : "";
+      const merged = item.mergedSha ? ` · merged ${item.mergedSha.slice(0, 7)}` : "";
       console.log(
-        `${pc.bold(`${item.repo}#${item.issue}`)} ${pc.cyan(item.state)}${cycles}${pr}\n  ${item.title}\n  updated ${item.updatedAt}`,
+        `${pc.bold(`${item.repo}#${item.issue}`)} ${pc.cyan(item.state)}${cycles}${pr}${merged}\n  ${item.title}\n  updated ${item.updatedAt}`,
       );
     }
   } finally {

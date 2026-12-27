@@ -57,9 +57,18 @@ export const configSchema = z
           .enum(["human", "evidence", "approval"])
           .transform((v): "human" | "evidence" => (v === "approval" ? "human" : v))
           .default("human"),
+        /**
+         * human: open the PR and wait for the owner to review and merge (default).
+         * evidence: the factory merges itself only when evidence clearly meets the
+         * risk-scaled bar; unsure/inconclusive escalates to the owner. Never merges
+         * on a maybe. Enabling this for a repo is the owner's explicit choice.
+         */
+        merge: z.enum(["human", "evidence"]).default("human"),
+        /** Merge method when gates.merge=evidence. Repo rules may restrict the allowed methods. */
+        mergeMethod: z.enum(["squash", "rebase"]).default("squash"),
       })
       .strict()
-      .default({ plan: "human" }),
+      .default({ plan: "human", merge: "human", mergeMethod: "squash" }),
     verify: z
       .object({
         maxFixCycles: z.number().int().min(0).max(10).default(3),
