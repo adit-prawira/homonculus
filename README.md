@@ -17,6 +17,8 @@ be automated independently (`gates.plan`, `gates.merge`) once evidence earns it.
 default to human. The end state: you write issues and review PRs; the factory does
 everything in between.
 
+Every command, flag, and default is documented in the [CLI reference](docs/cli-reference.md).
+
 ---
 
 ## Requirements
