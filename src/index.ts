@@ -18,11 +18,21 @@ export {
   rungLabel,
   RUNGS,
   RUNG_LABELS,
+  RISK_CLASSES,
   type Verdict,
   type Rung,
+  type RiskClass,
+  type RequiredRungPolicy,
   type Evidence,
   type EvidenceProof,
 } from "./pipeline/confidence.js";
+export {
+  planGate,
+  type PlanGateMode,
+  type PlanGateDecision,
+  type PlanJudgeFacts,
+  type PlanGateResult,
+} from "./pipeline/plan-verdict.js";
 export { trailLog, trailPath } from "./pipeline/trail.js";
 export {
   aggregateReview,

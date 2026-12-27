@@ -54,6 +54,7 @@ function mockRuntime(
       let out: unknown;
       if (station === "spec") out = { ready: true, summary: "s", spec: "# spec", questions: [] };
       else if (station === "plan") out = { title: "Add file", summary: "s", plan: "# plan", testStrategy: "t", risks: [] };
+      else if (station === "plan_judge") out = { risk: "low", planSound: true, findings: [], probes: [], summary: "plan sound" };
       else if (station === "execute") {
         const file = path.join(o.directory, execFile);
         fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -177,6 +178,7 @@ describe("commit scope conservation (property)", () => {
           let out: unknown;
           if (station === "spec") out = { ready: true, summary: "s", spec: "# spec", questions: [] };
           else if (station === "plan") out = { title: "Add file", summary: "s", plan: "# plan", testStrategy: "t", risks: [] };
+          else if (station === "plan_judge") out = { risk: "low", planSound: true, findings: [], probes: [], summary: "plan sound" };
           else if (station === "execute") {
             fs.writeFileSync(path.join(o.directory, "output.txt"), "done\n");
             out = { summary: "wrote", changes: ["output.txt"] };
@@ -250,6 +252,7 @@ describe("commit scope conservation (property)", () => {
           let out: unknown;
           if (station === "spec") out = { ready: true, summary: "s", spec: "# spec", questions: [] };
           else if (station === "plan") out = { title: "Add file", summary: "s", plan: "# plan", testStrategy: "t", risks: [] };
+          else if (station === "plan_judge") out = { risk: "low", planSound: true, findings: [], probes: [], summary: "plan sound" };
           else if (station === "execute") {
             fs.writeFileSync(path.join(o.directory, "output.txt"), "done\n");
             out = { summary: "wrote", changes: ["output.txt"] };

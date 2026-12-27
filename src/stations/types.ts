@@ -70,7 +70,7 @@ export function readArtifactJson<T>(ctx: StationContext, name: string): T | null
 
 export function stationModel(
   ctx: StationContext,
-  station: "spec" | "plan" | "execute" | "verify_behavior" | "review",
+  station: "spec" | "plan" | "plan_judge" | "execute" | "verify_behavior" | "review",
 ): string | undefined {
   return ctx.config.stations[station]?.model ?? ctx.config.model;
 }

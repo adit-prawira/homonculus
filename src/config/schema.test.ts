@@ -5,7 +5,7 @@ describe("config schema", () => {
   it("accepts an empty config and applies defaults", () => {
     const c = parseConfig({});
     expect(c.intake.label).toBe("homonculus");
-    expect(c.gates.plan).toBe("approval");
+    expect(c.gates.plan).toBe("human");
     expect(c.verify.maxFixCycles).toBe(3);
     expect(c.review.maxReviewCycles).toBe(1);
     expect(c.review.mode).toBe("single");
@@ -20,6 +20,13 @@ describe("config schema", () => {
     expect(c.intake.approvers).toEqual(["alice", "bob"]);
     expect(c.intake.label).toBe("homonculus");
     expect(c.intake.pollIntervalSec).toBe(60);
+  });
+
+  it("gates.plan: human | evidence, with 'approval' as a legacy alias for human", () => {
+    expect(parseConfig({ gates: { plan: "human" } }).gates.plan).toBe("human");
+    expect(parseConfig({ gates: { plan: "evidence" } }).gates.plan).toBe("evidence");
+    expect(parseConfig({ gates: { plan: "approval" } }).gates.plan).toBe("human");
+    expect(() => parseConfig({ gates: { plan: "auto" } })).toThrow();
   });
 
   it("keeps arbitrary language commands", () => {

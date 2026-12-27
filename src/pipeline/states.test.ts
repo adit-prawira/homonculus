@@ -13,7 +13,8 @@ describe("pipeline state machine", () => {
   it("walks the happy path to done", () => {
     expect(transition("queued", "ok", budget()).state).toBe("spec");
     expect(transition("spec", "ok", budget()).state).toBe("plan");
-    expect(transition("plan", "ok", budget()).state).toBe("execute");
+    expect(transition("plan", "ok", budget()).state).toBe("plan_judge");
+    expect(transition("plan_judge", "ok", budget()).state).toBe("execute");
     expect(transition("execute", "ok", budget()).state).toBe("verify");
     expect(transition("verify", "ok", budget()).state).toBe("verify_behavior");
     expect(transition("verify_behavior", "ok", budget()).state).toBe("review");
@@ -24,13 +25,19 @@ describe("pipeline state machine", () => {
   });
 
   it("stops at the approval gate and resumes on approval", () => {
-    const gate = transition("plan", "gate", budget());
+    const gate = transition("plan_judge", "gate", budget());
     expect(gate.state).toBe("awaiting_approval");
     expect(gate.stop).toBe(true);
     expect(transition("awaiting_approval", "approved", budget()).state).toBe("execute");
     const rejected = transition("awaiting_approval", "rejected", budget());
     expect(rejected.state).toBe("cancelled");
     expect(rejected.stop).toBe(true);
+  });
+
+  it("an auto-approved plan skips the approval gate", () => {
+    const t = transition("plan_judge", "ok", budget());
+    expect(t.state).toBe("execute");
+    expect(t.stop).toBe(false);
   });
 
   it("loops verify failures back to execute within budget", () => {
@@ -78,7 +85,7 @@ describe("pipeline state machine", () => {
   });
 
   it("fails on station errors", () => {
-    for (const s of ["spec", "plan", "execute", "verify", "review", "pr"] as const) {
+    for (const s of ["spec", "plan", "plan_judge", "execute", "verify", "review", "pr"] as const) {
       const t = transition(s, "error", budget());
       expect(t.state).toBe("failed");
       expect(t.stop).toBe(true);

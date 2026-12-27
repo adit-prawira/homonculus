@@ -48,6 +48,7 @@ function makeHarness(configOver: Record<string, unknown> = {}): Harness {
     worktree,
     artifacts,
     config: parseConfig(configOver),
+    item: { riskClass: null },
   } as unknown as StationContext;
   return { base, worktree, artifacts, ctx };
 }
