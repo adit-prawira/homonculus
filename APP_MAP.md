@@ -1,5 +1,5 @@
 # APP_MAP — homonculus
-<!-- stamp: 2026-12-27 @ 0074308 -->
+<!-- stamp: 2026-12-27 @ 97409f1 -->
 
 A project-agnostic software factory: GitHub issue in, reviewed PR out. Drives OpenCode
 agent stations (spec → plan → plan-judge → execute → verify → verify-behavior → review → PR)
@@ -27,6 +27,7 @@ with the code, trust the code and fix the entry.
 - change confidence rungs / verdict assessment → `src/pipeline/confidence.ts`
 - audit test coverage / write tests → `.opencode/skills/test-audit` + `.opencode/skills/test-apply`
 - turn a bug into a property test → `.opencode/skills/property-tests-audit` + `.opencode/skills/property-tests-apply` (rule in AGENTS.md)
+- file/track a GitHub issue → `.opencode/skills/file-issue` (contract + exemplar); slicing a PRD into slices → `slice-prd`
 
 ## Root
 - `README.md` — user journey + architecture docs: onboarding walkthrough, development flow, trust ladder, station reference, cost/tuning, config reference, state layout.
@@ -53,6 +54,7 @@ with the code, trust the code and fix the entry.
 - `test-apply/SKILL.md` — write given/then tests at the public seam; tautology-trap and false-positive guards.
 - `property-tests-audit/SKILL.md` — audit-only: propose which bugs become property tests (invariant + input class); changes nothing.
 - `property-tests-apply/SKILL.md` — write the audited properties, prove red on buggy code / green on the fix, land them.
+- `file-issue/SKILL.md` + `references/exemplar.md` — file one GitHub issue in the factory-ready contract (user-story title; Context/Requirements/Acceptance/Out of scope/References); idea-vs-approved labeling; exemplar is issue #48.
 
 ## scripts/
 - `smoke-runtime.ts` — live OpenCode adapter smoke test: fresh session + same-session continuation canary. Run: `npx tsx scripts/smoke-runtime.ts`.
