@@ -1,5 +1,5 @@
 # APP_MAP — homonculus
-<!-- stamp: 2026-12-27 @ phase-4-merge-gate (pre-commit; refresh to sha on merge) -->
+<!-- stamp: 2026-12-27 @ 38e2794 -->
 
 A project-agnostic software factory: GitHub issue in, reviewed PR out. Drives OpenCode
 agent stations (spec → plan → plan-judge → execute → verify → verify-behavior → review → PR)
@@ -26,7 +26,7 @@ with the code, trust the code and fix the entry.
 - change confidence rungs / verdict assessment → `src/pipeline/confidence.ts`
 
 ## Root
-- `README.md` — full user/architecture docs: stations, evidence rungs, config reference, state layout.
+- `README.md` — user journey + architecture docs: onboarding walkthrough, development flow, trust ladder, station reference, cost/tuning, config reference, state layout.
 - `AGENTS.md` — repo git policy (never push/merge main; issue branches + PRs only) and project commands.
 - `package.json` — npm scripts (`build`, `test`, `typecheck`, `dev`), bin `homonculus`, deps (commander, zod, better-sqlite3, @opencode/client, @octokit/rest).
 - `homonculus.json` — this repo's own factory config (dogfooding; `gates.merge: "human"` keeps the owner-merge invariant). `templates/homonculus.json` — scaffold copied by `init`.
