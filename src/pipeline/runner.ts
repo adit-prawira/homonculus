@@ -4,6 +4,7 @@ import type { LoadedConfig } from "../config/load.js";
 import { itemDir, repoSlug } from "../config/paths.js";
 import { findDecision, parseDecisionComment, PLAN_MARKER, STATUS_MARKER, type Forge, type IssueComment } from "../forge/github.js";
 import { executeStation } from "../stations/execute.js";
+import { mergeGateStation } from "../stations/merge-gate.js";
 import { planJudgeStation } from "../stations/plan-judge.js";
 import { planStation } from "../stations/plan.js";
 import { prStation } from "../stations/pr.js";
@@ -30,6 +31,7 @@ const STATION_MAP: Partial<Record<ItemState, (ctx: StationContext) => Promise<St
   verify_behavior: verifyBehaviorStation,
   review: reviewStation,
   pr: prStation,
+  merge_gate: mergeGateStation,
 };
 
 const MAX_ITERATIONS = 100;
@@ -160,7 +162,7 @@ export async function runItem(deps: RunnerDeps, issue: number, opts: RunnerOptio
     item = store.getItem(repo, issue)!;
     const state = item.state;
 
-    if (TERMINAL_STATES.has(state) || (PAUSED_STATES.has(state) && state !== "awaiting_approval")) {
+    if (TERMINAL_STATES.has(state) || (PAUSED_STATES.has(state) && state !== "awaiting_approval" && state !== "awaiting_merge")) {
       break;
     }
 
@@ -210,6 +212,46 @@ export async function runItem(deps: RunnerDeps, issue: number, opts: RunnerOptio
       const t = transition(state, outcome, budget);
       store.addEvent(repo, issue, "state_change", undefined, { from: state, to: t.state, outcome });
       store.patchItem(repo, issue, { state: t.state });
+      if (t.stop) break;
+      continue;
+    }
+
+    if (state === "awaiting_merge") {
+      // The human's action is merging (or closing) the PR on GitHub; reconcile by
+      // polling PR state, mirroring the awaiting_approval decision poll.
+      if (!item.prNumber) {
+        store.patchItem(repo, issue, { state: "needs_human", error: "awaiting_merge without a PR number." });
+        await escalate(deps, issue, "needs_human", "Item is awaiting merge but has no PR number.");
+        break;
+      }
+      let outcome: "merged" | "closed" | null = null;
+      try {
+        const pr = await forge.getPR(item.prNumber);
+        outcome = pr.merged ? "merged" : pr.state === "closed" ? "closed" : null;
+      } catch (err) {
+        log.warn(`could not read PR #${item.prNumber}: ${(err as Error).message}; retrying`);
+      }
+      if (!outcome) {
+        if (!wait) {
+          log.info(`#${issue}: awaiting human merge of ${item.prUrl ?? `PR #${item.prNumber}`}; exiting (--no-wait)`);
+          break;
+        }
+        if (!announcedWaiting) {
+          log.info(`#${issue}: merge gate escalated — review and merge ${item.prUrl ?? `PR #${item.prNumber}`}; the factory detects the merge`);
+          announcedWaiting = true;
+        }
+        await sleep(pollMs);
+        continue;
+      }
+      const t = transition(state, outcome, budget);
+      store.addEvent(repo, issue, "state_change", undefined, { from: state, to: t.state, outcome });
+      store.patchItem(repo, issue, { state: t.state, error: null });
+      await forge
+        .comment(
+          issue,
+          `${STATUS_MARKER}\n**homonculus — ${outcome === "merged" ? "PR merged by human; item done." : "PR closed without merging; item cancelled."}** ${item.prUrl ?? ""}`,
+        )
+        .catch(() => {});
       if (t.stop) break;
       continue;
     }

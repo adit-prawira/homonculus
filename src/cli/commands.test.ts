@@ -290,8 +290,10 @@ describe("statusCommand", () => {
       prUrl: null,
       fixCycles: 0,
       reviewCycles: 0,
+      mergedSha: null,
+      mergeMethod: null,
     });
-    expect(Object.keys(parsed[0])).toEqual(["repo", "issue", "state", "title", "prUrl", "fixCycles", "reviewCycles"]);
+    expect(Object.keys(parsed[0])).toEqual(["repo", "issue", "state", "title", "prUrl", "fixCycles", "reviewCycles", "mergedSha", "mergeMethod"]);
   });
 
   it("prints a single-issue JSON result as an array", () => {
@@ -308,6 +310,8 @@ describe("statusCommand", () => {
         prUrl: null,
         fixCycles: 0,
         reviewCycles: 0,
+        mergedSha: null,
+        mergeMethod: null,
       },
     ]);
   });
@@ -337,6 +341,8 @@ describe("statusCommand", () => {
         fixCycles: 2,
         reviewCycles: 1,
         state: "verify",
+        mergedSha: "abc1234def",
+        mergeMethod: "squash",
       });
     } finally {
       store.close();
@@ -353,6 +359,8 @@ describe("statusCommand", () => {
         prUrl: "https://github.com/o/r/pull/1",
         fixCycles: 2,
         reviewCycles: 1,
+        mergedSha: "abc1234def",
+        mergeMethod: "squash",
       },
     ]);
   });

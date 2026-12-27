@@ -10,7 +10,8 @@
     "setup": "npm install && git config core.hooksPath scripts/git-hooks"
   },
   "gates": {
-    "plan": "approval"
+    "plan": "approval",
+    "merge": "human"
   },
   "verify": {
     "maxFixCycles": 3,

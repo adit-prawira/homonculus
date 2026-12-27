@@ -141,4 +141,4 @@ Both live in `<skill-dir>/helpers/`, are executable, and resolve the repo root t
 
 ## Feature map
 
-`features/README.md` indexes one file per top user-facing feature (`init`, `do-pipeline`, `plan-gate`, `inspect`, `verify-init`), each with sub-features, user-POV entry, driving commands, and gotchas. Read the relevant feature file before driving it.
+`features/README.md` indexes one file per top user-facing feature (`init`, `do-pipeline`, `plan-gate`, `merge-gate`, `inspect`, `verify-init`), each with sub-features, user-POV entry, driving commands, and gotchas. Read the relevant feature file before driving it.

@@ -9,6 +9,7 @@ Read the feature file before driving it; drive per `../SKILL.md`.
 | Config scaffolding | [init.md](init.md) | `init [--force]` | offline |
 | Factory pipeline run | [do-pipeline.md](do-pipeline.md) | `do <issue> [--auto-approve] [--no-wait]` | online (credits) |
 | Plan approval gate | [plan-gate.md](plan-gate.md) | `approve <issue>`, `reject <issue> [--reason]` | offline (needs an existing item) |
+| Merge gate (toggle, default off) | [merge-gate.md](merge-gate.md) | `gates.merge` config; observed via `do`, `status`, `logs` | online (mode-on merges — owner opt-in only) |
 | Item inspection | [inspect.md](inspect.md) | `status [issue]`, `logs <issue> [--tail n]` | offline |
 | Verification-skill generation | [verify-init.md](verify-init.md) | `verify init` | online (credits) |
 

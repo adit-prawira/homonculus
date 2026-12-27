@@ -9,6 +9,8 @@ export const ITEM_STATES = [
   "verify_behavior",
   "review",
   "pr",
+  "merge_gate",
+  "awaiting_merge",
   "done",
   "needs_human",
   "failed",
@@ -19,13 +21,16 @@ export type ItemState = (typeof ITEM_STATES)[number];
 
 export const TERMINAL_STATES: ReadonlySet<ItemState> = new Set(["done", "cancelled"]);
 /** States where the factory stops but a human can act and resume. */
-export const PAUSED_STATES: ReadonlySet<ItemState> = new Set(["awaiting_approval", "needs_human", "failed"]);
+export const PAUSED_STATES: ReadonlySet<ItemState> = new Set(["awaiting_approval", "awaiting_merge", "needs_human", "failed"]);
 
 export type StationOutcome =
   | "ok" // station succeeded, move forward
-  | "gate" // plan produced; human approval required
+  | "gate" // human decision required (plan approval, or review + merge)
   | "approved" // human approved the plan
   | "rejected" // human rejected the plan
+  | "merge" // PR shipped in evidence mode; the merge gate decides
+  | "merged" // the PR was merged (by the human, while awaiting_merge)
+  | "closed" // the PR was closed without merging
   | "blocked" // spec has open questions only a human can answer
   | "fix" // verify/review found problems; loop back to execute
   | "inconclusive" // behavioral verification lacks evidence and is required
@@ -114,7 +119,19 @@ export function transition(state: ItemState, outcome: StationOutcome, budget: Cy
 
     case "pr":
       if (outcome === "ok") return { state: "done", stop: true, reason: "PR opened." };
+      if (outcome === "merge") return { state: "merge_gate", stop: false };
       return { state: "failed", stop: true, reason: "PR station errored." };
+
+    case "merge_gate":
+      if (outcome === "ok") return { state: "done", stop: true, reason: "PR merged by the evidence gate." };
+      if (outcome === "gate")
+        return { state: "awaiting_merge", stop: true, reason: "Merge gate: evidence insufficient; human review + merge required." };
+      return { state: "failed", stop: true, reason: "Merge-gate station errored." };
+
+    case "awaiting_merge":
+      if (outcome === "merged") return { state: "done", stop: true, reason: "PR merged by human." };
+      if (outcome === "closed") return { state: "cancelled", stop: true, reason: "PR closed without merging." };
+      return { state: "awaiting_merge", stop: true };
 
     default:
       return { state, stop: true };

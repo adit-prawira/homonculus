@@ -1,6 +1,6 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { findDecision, PLAN_MARKER, STATUS_MARKER, type ApprovalDecision, type IssueComment } from "./github.js";
+import { aggregateCi, findDecision, PLAN_MARKER, STATUS_MARKER, type ApprovalDecision, type CheckRun, type IssueComment } from "./github.js";
 
 const PLAN_ID = 100;
 
@@ -163,6 +163,52 @@ describe("findDecision authorization (property)", () => {
         expect(findDecision(renderAll(cs), PLAN_ID, () => false)).toBeNull();
       }),
       { numRuns: 200, seed: 47 },
+    );
+  });
+});
+
+const runArb: fc.Arbitrary<CheckRun> = fc.record({
+  name: fc.string(),
+  status: fc.constantFrom("queued", "in_progress", "completed"),
+  conclusion: fc.constantFrom("success", "neutral", "skipped", "failure", "cancelled", "timed_out", "action_required", null),
+});
+const combinedArb = fc.record({
+  state: fc.constantFrom("pending", "success", "failure", "error"),
+  totalCount: fc.integer({ min: 0, max: 5 }),
+});
+const GREEN = new Set(["success", "neutral", "skipped"]);
+
+describe("aggregateCi properties (merge-gate CI floor)", () => {
+  it("'none' iff there is no CI signal at all: empty runs and zero statuses", () => {
+    fc.assert(
+      fc.property(fc.array(runArb, { maxLength: 8 }), combinedArb, (runs, combined) => {
+        const noSignal = runs.length === 0 && combined.totalCount === 0;
+        expect(aggregateCi(runs, combined) === "none").toBe(noSignal);
+      }),
+      { numRuns: 300, seed: 47 },
+    );
+  });
+
+  it("red dooms: any completed non-green run or failed status forces failure, whatever else is pending/green", () => {
+    fc.assert(
+      fc.property(fc.array(runArb, { maxLength: 8 }), combinedArb, (runs, combined) => {
+        const runRed = runs.some((r) => r.status === "completed" && !GREEN.has(r.conclusion ?? ""));
+        const statusRed = combined.totalCount > 0 && (combined.state === "failure" || combined.state === "error");
+        if (runRed || statusRed) expect(aggregateCi(runs, combined)).toBe("failure");
+      }),
+      { numRuns: 300, seed: 47 },
+    );
+  });
+
+  it("adding a red run never improves the verdict (failure is monotone)", () => {
+    fc.assert(
+      fc.property(fc.array(runArb, { maxLength: 8 }), combinedArb, (runs, combined) => {
+        const before = aggregateCi(runs, combined);
+        const after = aggregateCi([...runs, { name: "red", status: "completed", conclusion: "failure" }], combined);
+        expect(after).toBe("failure");
+        if (before === "failure") expect(after).toBe("failure");
+      }),
+      { numRuns: 300, seed: 47 },
     );
   });
 });

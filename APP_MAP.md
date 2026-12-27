@@ -1,5 +1,5 @@
 # APP_MAP — homonculus
-<!-- stamp: 2026-12-27 @ c64a157 -->
+<!-- stamp: 2026-12-27 @ phase-4-merge-gate (pre-commit; refresh to sha on merge) -->
 
 A project-agnostic software factory: GitHub issue in, reviewed PR out. Drives OpenCode
 agent stations (spec → plan → plan-judge → execute → verify → verify-behavior → review → PR)
@@ -17,6 +17,7 @@ with the code, trust the code and fix the entry.
 - change a station's JSON output contract → `src/stations/structured.ts` (+ the station file)
 - add/change a `homonculus.json` option → `src/config/schema.ts` + `templates/homonculus.json` + README config section
 - change plan auto-approval / risk gating → `src/pipeline/plan-verdict.ts` + `src/stations/plan-judge.ts`
+- change auto-merge / merge gate / CI floor → `src/pipeline/merge-verdict.ts` + `src/stations/merge-gate.ts`
 - change adversarial review, repro re-runs, judge adjudication → `src/stations/review-adversarial.ts` + `src/pipeline/review-verdict.ts`
 - change deterministic verify or behavioral verify → `src/stations/verify.ts` / `src/stations/verify-behavior.ts` + `src/stations/verification-skill.ts`
 - change worktree lifecycle, commit scope, contamination restore → `src/workspace/worktree.ts` + `src/workspace/git.ts`
@@ -28,7 +29,7 @@ with the code, trust the code and fix the entry.
 - `README.md` — full user/architecture docs: stations, evidence rungs, config reference, state layout.
 - `AGENTS.md` — repo git policy (never push/merge main; issue branches + PRs only) and project commands.
 - `package.json` — npm scripts (`build`, `test`, `typecheck`, `dev`), bin `homonculus`, deps (commander, zod, better-sqlite3, @opencode/client, @octokit/rest).
-- `homonculus.json` — this repo's own factory config (dogfooding). `templates/homonculus.json` — scaffold copied by `init`.
+- `homonculus.json` — this repo's own factory config (dogfooding; `gates.merge: "human"` keeps the owner-merge invariant). `templates/homonculus.json` — scaffold copied by `init`.
 - `opencode.json` — OpenCode permission denies enforcing the git policy (push-to-main, pr merge, rulesets).
 - `tsconfig.json` / `tsconfig.build.json` — typecheck config / emit-to-`dist` build config. `vitest.config.ts` — test runner config.
 - `.gitignore`, `package-lock.json` — ignore rules; npm lockfile (do not hand-edit).
@@ -38,7 +39,7 @@ with the code, trust the code and fix the entry.
 - `CODEOWNERS` — owner review assignment.
 
 ## .opencode/skills/verify-homonculus/
-- `SKILL.md` + `features/*.md` + `helpers/*.sh` — this repo's behavioral verification skill (CLI surface map: init, do-pipeline, plan-gate, inspect; shell helpers `run-cli.sh`, `prove-init.sh`). Consumed by VERIFY-BEHAVIOR; generated-shape reference for `verify init`.
+- `SKILL.md` + `features/*.md` + `helpers/*.sh` — this repo's behavioral verification skill (CLI surface map: init, do-pipeline, plan-gate, merge-gate, inspect; shell helpers `run-cli.sh`, `prove-init.sh`). Consumed by VERIFY-BEHAVIOR; generated-shape reference for `verify init`.
 
 ## scripts/
 - `smoke-runtime.ts` — live OpenCode adapter smoke test: fresh session + same-session continuation canary. Run: `npx tsx scripts/smoke-runtime.ts`.
@@ -50,21 +51,22 @@ with the code, trust the code and fix the entry.
 
 ## src/cli/
 - `index.ts` — commander wiring for `init`, `verify init`, `do`, `approve`, `reject`, `status`, `logs`, `run` (M3 stub); global `--cwd`/`-v`.
-- `commands.ts` (+ `commands.test.ts`, `commands.prop.test.ts`) — command implementations: config scaffolding/detection, runner invocation, local approve/reject, status table, audit logs. Key: `initCommand`, `doCommand`, `verifyInitCommand`, `approveCommand`, `statusCommand`, `logsCommand`, `sanitizeCell`.
+- `commands.ts` (+ `commands.test.ts`, `commands.prop.test.ts`) — command implementations: config scaffolding/detection (incl. `gates.merge` default off), runner invocation, local approve/reject, status table (merged sha display) + `--json` projection, audit logs. Key: `initCommand`, `doCommand`, `verifyInitCommand`, `approveCommand`, `statusCommand`, `logsCommand`, `sanitizeCell`.
 
 ## src/config/
-- `schema.ts` (+ `schema.test.ts`) — zod config schema with defaults: commands, gates (`human`/`evidence`, legacy `approval`), verify/review budgets, adversaries, verification, confidence rungs, model refs. Key: `configSchema`, `parseConfig`, `STATIONS`.
+- `schema.ts` (+ `schema.test.ts`) — zod config schema with defaults: commands, gates (`plan`/`merge` `human`/`evidence`, legacy `approval` alias, `mergeMethod` squash/rebase), verify/review budgets, adversaries, verification, confidence rungs, model refs. Key: `configSchema`, `parseConfig`, `STATIONS`.
 - `load.ts` (+ `load.test.ts`) — reads `homonculus.json` from target repo, resolves repo slug/root. Key: `loadConfig`, `CONFIG_FILENAME`, `LoadedConfig`.
 - `paths.ts` — central `~/.homonculus` layout (override `HOMONCULUS_HOME`). Key: `factoryHome`, `dbPath`, `itemDir`, `worktreePath`, `branchName`, `repoSlug`.
 
 ## src/state/
-- `store.ts` (+ `store.test.ts`) — SQLite persistence for items, events, sessions, evidence; schema migration in constructor. Key: `Store` (`ensureItem`, `patchItem`, `addEvent`, `recordSession`, `recordEvidence`), `ItemRow`, `ItemPatch`.
+- `store.ts` (+ `store.test.ts`) — SQLite persistence for items, events, sessions, evidence; schema migration in constructor. Key: `Store` (`ensureItem`, `patchItem`, `addEvent`, `recordSession`, `recordEvidence`), `ItemRow` (incl. `riskClass`, `mergedSha`, `mergeMethod`), `ItemPatch`.
 
 ## src/pipeline/
-- `states.ts` (+ `states.test.ts`, `states.prop.test.ts`) — pure state machine: states, outcomes, fix/review budget transitions, resume targets. Key: `transition`, `ITEM_STATES`, `PAUSED_STATES`, `exhaustionResumeTarget`, `CycleBudget`.
-- `runner.ts` (+ `runner.test.ts`) — orchestration loop: station dispatch, approval gate polling + comment-decision authorization, escalation comments, resume, iteration budget. Key: `runItem`, `RunnerDeps`, `RunnerOptions`, `STATION_MAP`. `runner.test.ts` is the full-pipeline integration suite (real local git repo, mock runtime/forge; happy path, gates, adversarial review, fix budgets).
+- `states.ts` (+ `states.test.ts`, `states.prop.test.ts`) — pure state machine: states (incl. `merge_gate`, `awaiting_merge`), outcomes (incl. `merge`/`merged`/`closed`), fix/review budget transitions, resume targets. Key: `transition`, `ITEM_STATES`, `PAUSED_STATES`, `exhaustionResumeTarget`, `CycleBudget`.
+- `runner.ts` (+ `runner.test.ts`) — orchestration loop: station dispatch, approval gate polling + comment-decision authorization, `awaiting_merge` PR-state reconciliation, escalation comments, resume, iteration budget. Key: `runItem`, `RunnerDeps`, `RunnerOptions`, `STATION_MAP`. `runner.test.ts` is the full-pipeline integration suite (real local git repo, mock runtime/forge; happy path, gates, adversarial review, fix budgets, merge gate).
 - `confidence.ts` (+ `confidence.test.ts`) — evidence rungs 1–5, risk classes, verdict assessment. Key: `assessVerdict`, `isVerified`, `Verdict`, `Rung`, `Evidence`, `RequiredRungPolicy`.
 - `plan-verdict.ts` (+ `plan-verdict.prop.test.ts`) — pure plan-gate decision: auto-approve only at risk-required rung in `evidence` mode. Key: `planGate`, `PlanJudgeFacts`, `PlanGateMode`.
+- `merge-verdict.ts` (+ `merge-verdict.test.ts`, `merge-verdict.prop.test.ts`) — pure merge-gate decision (Phase 4): strongest-evidence rung + required-checks conjunction + checks floor + risk floor; auto only in `evidence` mode. Key: `mergeGate`, `MergeGateFacts`, `MergeGateResult`, `StationEvidenceFact`.
 - `review-verdict.ts` (+ `review-verdict.test.ts`) — pure adversarial aggregation: drop unproven findings, inconclusive never auto-proceeds, spec gaps don't burn cycles. Key: `prepareFindings`, `aggregateReview`, `SeatedFinding`, `ReviewAggResult`.
 - `trail.ts` (+ `trail.test.ts`) — append-only per-item `decisions.tsv` audit trail. Key: `trailLog`, `trailPath`.
 - `commit-scope.prop.test.ts` — fast-check invariant: shipped commit contains exactly execute changes, never setup-induced dirt (spans runner + worktree).
@@ -77,19 +79,20 @@ with the code, trust the code and fix the entry.
 - `plan.ts` — PLAN station: spec → implementation plan artifact. Key: `planStation`.
 - `plan-judge.ts` — PLAN-JUDGE station: grills plan, classifies risk, factory re-runs probe commands, applies `planGate`. Key: `planJudgeStation`.
 - `execute.ts` — EXECUTE station: implements plan in worktree under edit+bash profile. Key: `executeStation`.
-- `verify.ts` — VERIFY station: factory runs config commands itself, records evidence, fix outcome on failure. Key: `verifyStation`, `VerifyReport`, `VerifyCommandResult`.
+- `verify.ts` — VERIFY station: factory runs config commands itself, records evidence, fix outcome on failure. Key: `verifyStation`, `VerifyReport`, `VerifyCommandResult`, `CHECKS`.
 - `verify-behavior.ts` (+ `verify-behavior.prop.test.ts`) — VERIFY-BEHAVIOR station: drives real app via repo skill, rung-5 evidence, downgrades evidence-less claims. Key: `verifyBehaviorStation`.
 - `verification-skill.ts` — discovers `.opencode/skills/verify-*` skill + feature map. Key: `discoverVerificationSkill`, `VerificationSkill`, `VerificationFeature`.
 - `review.ts` — REVIEW station dispatcher: `single` read-only review vs adversarial mode. Key: `reviewStation`.
 - `review-adversarial.ts` — adversarial review: multi-model adversary + blast-radius seats, factory repro re-runs, judge adjudication, worktree contamination guard/restore. Key: `adversarialReviewStation`, `AdversarialReviewReport`, `SeatReport`, `RerunSummary`.
-- `pr.ts` — PR station: commit, push, open PR with spec/plan/verify/review evidence, comment link on issue. Key: `prStation`.
+- `pr.ts` — PR station: commit, push, open PR with spec/plan/verify/review evidence, comment link on issue; records `pr.json.headSha` and routes to `merge_gate` in evidence mode. Key: `prStation`.
+- `merge-gate.ts` (+ `merge-gate.test.ts`) — MERGE-GATE station (Phase 4): deterministic, zero credits; latest-evidence facts → `mergeGate`, CI wait (workflow-aware registration-race guard), head-sha binding, merge or escalate to `awaiting_merge`. Key: `mergeGateStation`, `waitForCi`, `CiWaitResult`, `mergeGateTiming` (test seam).
 
 ## src/runtime/
 - `types.ts` (+ `types.test.ts`) — `AgentRuntime` seam: run options/result, events, model-ref parsing. Key: `AgentRuntime`, `StationRunOptions`, `StationRunResult`, `StationRunError`, `parseModel`.
 - `opencode.ts` (+ `opencode.test.ts`) — OpenCode V2 adapter: shared service, session create/continue, permission profiles, event streaming, timeouts. Key: `OpenCodeRuntime`, `EXECUTE_PERMISSIONS`, `READ_ONLY_PERMISSIONS`, `BEHAVIOR_PERMISSIONS`.
 
 ## src/forge/
-- `github.ts` (+ `github.test.ts`, `github.prop.test.ts`) — GitHub client: issues, comments, collaborator checks, PRs; approval-comment parsing and markers. Key: `Forge`, `parseDecisionComment`, `findDecision`, `resolveGitHubToken`, `PLAN_MARKER`, `STATUS_MARKER`.
+- `github.ts` (+ `github.test.ts`, `github.prop.test.ts`) — GitHub client: issues, comments, collaborator checks, PRs (get/merge/checks); approval-comment parsing and markers; pure CI aggregation. Key: `Forge`, `parseDecisionComment`, `findDecision`, `resolveGitHubToken`, `aggregateCi`, `GREEN_CONCLUSIONS`, `PLAN_MARKER`, `STATUS_MARKER`.
 
 ## src/workspace/
 - `git.ts` — thin git shell helpers + remote parsing. Key: `git`, `gitQuiet`, `gitBuffer`, `repoRoot`, `remoteInfo`, `parseRemoteUrl`.
