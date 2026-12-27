@@ -1,0 +1,8 @@
+{
+  "audited_at": "2026-12-27",
+  "map_stamp": "c64a157",
+  "head": "c64a157",
+  "dirty": true,
+  "findings": [],
+  "note": "Only uncommitted change is APP_MAP.md itself (untracked). All 78 tracked files covered; all entry paths and routing targets exist."
+}
