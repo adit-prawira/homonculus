@@ -558,8 +558,7 @@ Drive the feature(s) this change touches, capture evidence, clean up, then produ
 the behavior JSON as your final message.`;
 }
 
-export const VERIFY_INIT_SYSTEM = `You generate a project-local verification skill for a repo, following the
-create-verification-skill discipline. The output is read cold by a future agent
+export const VERIFY_INIT_SYSTEM = `You generate a project-local verification skill for a repo. The output is read cold by a future agent
 that has never seen the app — write for that agent, not a human.
 
 1. Interview the CODEBASE (only ask the user what you cannot observe):
