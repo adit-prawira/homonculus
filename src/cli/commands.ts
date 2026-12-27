@@ -215,6 +215,7 @@ export function statusCommand(issueStr: string | undefined, opts: GlobalOpts & {
               prUrl: item.prUrl,
               fixCycles: item.fixCycles,
               reviewCycles: item.reviewCycles,
+              riskClass: item.riskClass,
               mergedSha: item.mergedSha,
               mergeMethod: item.mergeMethod,
             })),
@@ -229,10 +230,11 @@ export function statusCommand(issueStr: string | undefined, opts: GlobalOpts & {
     for (const item of items) {
       if (!item) continue;
       const cycles = item.fixCycles + item.reviewCycles > 0 ? ` · fix:${item.fixCycles} review:${item.reviewCycles}` : "";
+      const risk = item.riskClass ? ` · risk:${item.riskClass}` : "";
       const pr = item.prUrl ? ` · ${item.prUrl}` : "";
       const merged = item.mergedSha ? ` · merged ${item.mergedSha.slice(0, 7)}` : "";
       console.log(
-        `${pc.bold(`${item.repo}#${item.issue}`)} ${pc.cyan(item.state)}${cycles}${pr}${merged}\n  ${item.title}\n  updated ${item.updatedAt}`,
+        `${pc.bold(`${item.repo}#${item.issue}`)} ${pc.cyan(item.state)}${cycles}${risk}${pr}${merged}\n  ${item.title}\n  updated ${item.updatedAt}`,
       );
     }
   } finally {
