@@ -1,5 +1,5 @@
 # APP_MAP — homonculus
-<!-- stamp: 2026-12-27 @ 6d5f11c -->
+<!-- stamp: 2026-12-27 @ 0074308 -->
 
 A project-agnostic software factory: GitHub issue in, reviewed PR out. Drives OpenCode
 agent stations (spec → plan → plan-judge → execute → verify → verify-behavior → review → PR)
@@ -25,10 +25,12 @@ with the code, trust the code and fix the entry.
 - change GitHub interaction (issue comments, approval parsing, PR body) → `src/forge/github.ts` + `src/stations/pr.ts`
 - change agent permission profiles or the OpenCode adapter → `src/runtime/opencode.ts` + `src/runtime/types.ts`
 - change confidence rungs / verdict assessment → `src/pipeline/confidence.ts`
+- audit test coverage / write tests → `.opencode/skills/test-audit` + `.opencode/skills/test-apply`
+- turn a bug into a property test → `.opencode/skills/property-tests-audit` + `.opencode/skills/property-tests-apply` (rule in AGENTS.md)
 
 ## Root
 - `README.md` — user journey + architecture docs: onboarding walkthrough, development flow, trust ladder, station reference, cost/tuning, config reference, state layout.
-- `AGENTS.md` — repo git policy (never push/merge main; issue branches + PRs only) and project commands.
+- `AGENTS.md` — repo git policy (never push/merge main; issue branches + PRs only), project commands, and testing discipline (bug → `property-tests-audit` before ending the task).
 - `package.json` — npm scripts (`build`, `test`, `typecheck`, `dev`), bin `homonculus`, deps (commander, zod, better-sqlite3, @opencode/client, @octokit/rest).
 - `homonculus.json` — this repo's own factory config (dogfooding; `gates.merge: "human"` keeps the owner-merge invariant). `templates/homonculus.json` — scaffold copied by `init`.
 - `opencode.json` — OpenCode permission denies enforcing the git policy (push-to-main, pr merge, rulesets).
@@ -42,8 +44,15 @@ with the code, trust the code and fix the entry.
 - `workflows/ci.yml` — CI gate: separate Typecheck / Test / Build jobs on PRs and pushes to main.
 - `CODEOWNERS` — owner review assignment.
 
-## .opencode/skills/verify-homonculus/
-- `SKILL.md` + `features/*.md` + `helpers/*.sh` — this repo's behavioral verification skill (CLI surface map: init, do-pipeline, plan-gate, merge-gate, inspect; shell helpers `run-cli.sh`, `prove-init.sh`). Consumed by VERIFY-BEHAVIOR; generated-shape reference for `verify init`.
+## .opencode/skills/
+- `verify-homonculus/SKILL.md` + `features/*.md` + `helpers/*.sh` — this repo's behavioral verification skill (CLI surface map: init, do-pipeline, plan-gate, merge-gate, inspect; shell helpers `run-cli.sh`, `prove-init.sh`). Consumed by VERIFY-BEHAVIOR; generated-shape reference for `verify init`.
+- `app-map-create/SKILL.md` — create APP_MAP.md (file-level navigation index; format + scope rules).
+- `app-map-audit/SKILL.md` — read-only audit of APP_MAP.md vs the codebase; saves findings to `.app-map-audit.json`.
+- `app-map-update/SKILL.md` — apply audit findings to APP_MAP.md with a minimal diff; refresh the stamp.
+- `test-audit/SKILL.md` — inventory diff coverage (missing tests / drift / gaps), adapted to this repo's TS/vitest surface.
+- `test-apply/SKILL.md` — write given/then tests at the public seam; tautology-trap and false-positive guards.
+- `property-tests-audit/SKILL.md` — audit-only: propose which bugs become property tests (invariant + input class); changes nothing.
+- `property-tests-apply/SKILL.md` — write the audited properties, prove red on buggy code / green on the fix, land them.
 
 ## scripts/
 - `smoke-runtime.ts` — live OpenCode adapter smoke test: fresh session + same-session continuation canary. Run: `npx tsx scripts/smoke-runtime.ts`.
